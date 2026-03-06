@@ -1,0 +1,156 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  background: #111018;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  font-family: system-ui, sans-serif;
+  overflow-x: hidden;
+}
+
+/* ── Puppet animations ─────────────────────────────────────────────────────── */
+
+.puppet-idle {
+  animation: puppet-idle 3.2s ease-in-out infinite;
+}
+
+.puppet-walk {
+  animation: puppet-walk 0.24s ease-in-out infinite;
+}
+
+@keyframes puppet-idle {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  30%       { transform: translateY(-2px) rotate(0.4deg); }
+  70%       { transform: translateY(-1px) rotate(-0.3deg); }
+}
+
+@keyframes puppet-walk {
+  0%, 100% { transform: translateY(0px); }
+  50%       { transform: translateY(-7px); }
+}
+
+/* ── Subtitle ──────────────────────────────────────────────────────────────── */
+
+.subtitle {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 500;
+  padding: 8px 24px;
+  border-radius: 6px;
+  max-width: 85%;
+  text-align: center;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+.subtitle.visible {
+  opacity: 1;
+}
+
+/* ── Outer wrapper ─────────────────────────────────────────────────────────── */
+
+.stage-outer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.stage-title {
+  color: rgba(255,255,255,0.35);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+/* ── Director panel ───────────────────────────────────────────────────────── */
+
+.director-panel {
+  width: 960px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.director-input {
+  flex: 1;
+  background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 8px;
+  padding: 12px 16px;
+  color: #fff;
+  font-size: 15px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.director-input:focus {
+  border-color: rgba(255,255,255,0.35);
+}
+
+.director-input::placeholder {
+  color: rgba(255,255,255,0.3);
+}
+
+.director-input:disabled {
+  opacity: 0.5;
+}
+
+.director-btn {
+  background: rgba(255,255,255,0.12);
+  border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 8px;
+  padding: 12px 28px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.director-btn:hover:not(:disabled) {
+  background: rgba(255,255,255,0.2);
+}
+
+.director-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.director-examples {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.example-btn {
+  background: rgba(255,255,255,0.05);
+  border: 1px solid rgba(255,255,255,0.1);
+  border-radius: 20px;
+  padding: 6px 14px;
+  color: rgba(255,255,255,0.45);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.example-btn:hover:not(:disabled) {
+  background: rgba(255,255,255,0.1);
+  color: rgba(255,255,255,0.7);
+  border-color: rgba(255,255,255,0.2);
+}
+
+.example-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
