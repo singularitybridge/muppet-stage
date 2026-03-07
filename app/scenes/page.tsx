@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactCrop, { type Crop } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import {
-  ArrowLeft, Check, Crosshair, Crop as CropIcon, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
+  ArrowLeft, Check, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
   Lock, Minus, Move, Plus, RotateCcw, Save, Scissors, Trash2, Unlock, X,
 } from 'lucide-react'
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
@@ -602,17 +602,28 @@ export default function ScenesPage() {
               <div className="text-[10px] text-white/30">
                 {config.layers.some(l => l.asset === previewAsset) ? 'Already in scene' : 'Not in scene'}
               </div>
-              {!config.layers.some(l => l.asset === previewAsset) && (
-                <button
-                  onClick={() => addAssetAsLayer(previewAsset)}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
-                             bg-white/10 text-white/70 border border-white/[0.08]
-                             hover:bg-white/[0.15] transition-colors"
+              <div className="flex gap-2">
+                {!config.layers.some(l => l.asset === previewAsset) && (
+                  <button
+                    onClick={() => addAssetAsLayer(previewAsset)}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                               bg-white/10 text-white/70 border border-white/[0.08]
+                               hover:bg-white/[0.15] transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add to scene
+                  </button>
+                )}
+                <a
+                  href={`${assetBase}/${previewAsset}`}
+                  download={previewAsset}
+                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                             bg-white/[0.04] text-white/50 border border-white/[0.08]
+                             hover:bg-white/[0.08] hover:text-white/70 transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add to scene
-                </button>
-              )}
+                  <Download className="w-3.5 h-3.5" />
+                </a>
+              </div>
             </div>
           )}
 

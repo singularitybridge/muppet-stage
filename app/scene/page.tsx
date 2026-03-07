@@ -4,29 +4,42 @@ import { useEffect, useMemo, useState } from 'react'
 import SceneRenderer from '@/components/SceneRenderer'
 import { useSceneDirector, type SceneAction } from '@/lib/use-scene-director'
 import type { SceneConfig } from '@/lib/scene-types'
-import { ArrowLeft, Clapperboard, Loader2, Play, Sparkles, Layers } from 'lucide-react'
+import { ArrowLeft, Clapperboard, Loader2, Play, RotateCcw, Sparkles, Layers } from 'lucide-react'
 
 const SCENE_SLUG = 'cat-stage'
 
 const DEFAULT_SCRIPT: SceneAction[] = [
-  { type: 'wait', ms: 600 },
-  { type: 'emotion', value: 'neutral' },
   { type: 'wait', ms: 400 },
   { type: 'emotion', value: 'looking-right' },
-  { type: 'wait', ms: 800 },
-  { type: 'emotion', value: 'surprised' },
-  { type: 'wait', ms: 600 },
+  { type: 'wait', ms: 700 },
   { type: 'emotion', value: 'neutral' },
-  { type: 'say', text: "Yo, check this out — someone left the lamp on again. Every single day, man." },
+  { type: 'wait', ms: 300 },
+  { type: 'say', text: "Yo. Another day in the city. Let me tell you something." },
+  { type: 'wait', ms: 200 },
+  { type: 'emotion', value: 'smug' },
+  { type: 'moveTo', x: 80, ms: 1000 },
+  { type: 'wait', ms: 300 },
+  { type: 'emotion', value: 'looking-right' },
+  { type: 'wait', ms: 500 },
+  { type: 'emotion', value: 'angry' },
+  { type: 'say', text: "See that lamp? Someone left it on. Again. Every. Single. Day." },
+  { type: 'wait', ms: 300 },
+  { type: 'emotion', value: 'bored' },
+  { type: 'moveTo', x: -60, ms: 1200 },
+  { type: 'wait', ms: 400 },
+  { type: 'emotion', value: 'looking-up' },
+  { type: 'wait', ms: 600 },
+  { type: 'emotion', value: 'surprised' },
+  { type: 'say', text: "Wait — you ever actually look at the view from up here?" },
+  { type: 'wait', ms: 200 },
+  { type: 'emotion', value: 'happy' },
+  { type: 'say', text: "Not bad, right? Almost makes you forget about the lamp situation." },
   { type: 'wait', ms: 400 },
   { type: 'emotion', value: 'smug' },
-  { type: 'wait', ms: 300 },
-  { type: 'say', text: "But hey, at least the view is nice from up here." },
-  { type: 'wait', ms: 300 },
-  { type: 'emotion', value: 'looking-up' },
+  { type: 'moveTo', x: 0, ms: 800 },
+  { type: 'wait', ms: 600 },
+  { type: 'emotion', value: 'neutral' },
   { type: 'wait', ms: 800 },
-  { type: 'emotion', value: 'content' },
-  { type: 'wait', ms: 1200 },
 ]
 
 const EXAMPLES = [
@@ -40,10 +53,18 @@ export default function ScenePage() {
   const [config, setConfig] = useState<SceneConfig | null>(null)
   const [started, setStarted] = useState(false)
   const [script, setScript] = useState<SceneAction[]>(DEFAULT_SCRIPT)
+  const [replayKey, setReplayKey] = useState(0)
   const [prompt, setPrompt] = useState('')
   const [loading, setLoading] = useState(false)
   const stableScript = useMemo(() => script, [script])
-  const state = useSceneDirector(stableScript, started && !loading)
+  // replayKey in deps forces director to restart
+  const directorScript = useMemo(() => [...stableScript], [stableScript, replayKey])
+  const state = useSceneDirector(directorScript, started && !loading)
+
+  function handleReplay() {
+    setReplayKey(k => k + 1)
+    if (!started) setStarted(true)
+  }
 
   // Load scene config
   useEffect(() => {
@@ -126,7 +147,7 @@ export default function ScenePage() {
         {!started && !loading && config && (
           <div
             onClick={() => setStarted(true)}
-            className="absolute inset-0 flex items-center justify-center bg-black/55 cursor-pointer rounded-md"
+            className="absolute inset-0 z-10 flex items-center justify-center bg-black/55 cursor-pointer rounded-md"
           >
             <div className="flex items-center gap-2.5 text-white text-lg font-semibold bg-white/10 border border-white/20 px-8 py-3.5 rounded-full backdrop-blur-sm hover:bg-white/15 transition-colors">
               <Play className="w-5 h-5 fill-white" />
@@ -137,12 +158,25 @@ export default function ScenePage() {
 
         {/* Loading overlay */}
         {loading && (
-          <div className="absolute inset-0 flex items-center justify-center bg-black/55 rounded-md">
+          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/55 rounded-md">
             <div className="flex items-center gap-2.5 text-white/80 text-base font-medium tracking-wide">
               <Loader2 className="w-5 h-5 animate-spin" />
               Writing the script...
             </div>
           </div>
+        )}
+
+        {/* Replay button */}
+        {started && !loading && (
+          <button
+            onClick={handleReplay}
+            className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 bg-black/50 hover:bg-black/70
+                       text-white/60 hover:text-white text-xs font-medium px-3 py-1.5 rounded-full
+                       backdrop-blur-sm cursor-pointer transition-all border border-white/10 hover:border-white/20"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Replay
+          </button>
         )}
       </div>
 
