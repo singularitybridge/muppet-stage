@@ -1,185 +1,111 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import Stage, { STAGE_W, CHAR_FLOOR, TV_SCREEN_X, TV_SCREEN_Y } from '@/components/Stage'
-import Puppet from '@/components/Puppet'
-import { useDirector, Action } from '@/lib/use-director'
+import { Clapperboard, Layers, FlaskConical, Sparkles, Image } from 'lucide-react'
 
-// Eye height on the stage (used for lookAt direction calc)
-const EYE_STAGE_Y = CHAR_FLOOR - 295 + 76  // ≈ 241
-
-const DEFAULT_SCRIPT: Action[] = [
-  { type: 'wait',        ms: 600 },
-  { type: 'moveTo',      x: 360, ms: 1500 },
-  { type: 'wait',        ms: 500 },
-  { type: 'emotion',     value: 'surprised' },
-  { type: 'lookAt',      stageX: TV_SCREEN_X, stageY: TV_SCREEN_Y, eyeStageY: EYE_STAGE_Y, ms: 550 },
-  { type: 'wait',        ms: 1600 },
-  { type: 'lookForward', ms: 480 },
-  { type: 'emotion',     value: 'excited' },
-  { type: 'wait',        ms: 250 },
-  { type: 'say',         text: "Have you seen what's on that screen? I've never seen anything so bizarre in all my days!" },
-  { type: 'wait',        ms: 400 },
-  { type: 'emotion',     value: 'thinking' },
-  { type: 'lookAt',      stageX: TV_SCREEN_X, stageY: TV_SCREEN_Y, eyeStageY: EYE_STAGE_Y, ms: 400 },
-  { type: 'wait',        ms: 800 },
-  { type: 'lookForward', ms: 350 },
-  { type: 'emotion',     value: 'neutral' },
-  { type: 'wait',        ms: 300 },
-  { type: 'moveTo',      x: 60, ms: 1300 },
-  { type: 'wait',        ms: 1200 },
+const STAGES = [
+  {
+    title: 'Classic Stage',
+    description: 'SVG generative puppet with smooth animations — eye tracking, head tilt, lip sync, and walking.',
+    href: '/classic',
+    tag: 'SVG',
+    preview: (
+      <svg viewBox="0 0 200 140" className="w-full h-full">
+        {/* Mini stage preview */}
+        <rect x={0} y={0} width={200} height={85} rx={4} fill="#D9C8AF" />
+        <rect x={0} y={85} width={200} height={6} fill="#8B6B45" />
+        <rect x={0} y={91} width={200} height={49} rx={0} fill="#B89060" />
+        {/* Mini puppet */}
+        <ellipse cx={90} cy={72} rx={12} ry={13} fill="#5AA060" />
+        <ellipse cx={90} cy={50} rx={18} ry={17} fill="#72BF78" />
+        <circle cx={83} cy={47} r={5} fill="#F5F5F0" stroke="#2A2A2A" strokeWidth={0.5} />
+        <circle cx={97} cy={47} r={5} fill="#F5F5F0" stroke="#2A2A2A" strokeWidth={0.5} />
+        <circle cx={84} cy={47} r={2.5} fill="#3A7FCC" />
+        <circle cx={98} cy={47} r={2.5} fill="#3A7FCC" />
+        <path d="M 80 56 Q 90 53 100 56" fill="none" stroke="#2A2A2A" strokeWidth={1.2} />
+        {/* Mini TV */}
+        <rect x={155} y={40} width={30} height={35} rx={3} fill="#2A2A2A" />
+        <rect x={158} y={43} width={24} height={27} rx={2} fill="#0A1628" />
+        <circle cx={175} cy={65} r={1.5} fill="#00FF88" />
+      </svg>
+    ),
+  },
+  {
+    title: 'Cat Stage',
+    description: 'Hand-drawn cat character with swappable head expressions, mouth shapes for lip sync, and watercolor backgrounds.',
+    href: '/scene',
+    tag: 'Scene',
+    preview: (
+      <div className="w-full h-full flex items-center justify-center overflow-hidden rounded">
+        <img
+          src="/scenes/cat-stage/assets/cat-scene-bg.png"
+          alt="Cat stage preview"
+          className="w-full h-full object-cover"
+        />
+      </div>
+    ),
+  },
 ]
 
-const EXAMPLES = [
-  'The character discovers the plant is actually alive and tries to have a conversation with it',
-  'A breaking news alert appears on the TV — the character reacts dramatically',
-  'The character is a theater critic reviewing this very stage',
-  'The character just won the lottery and can\'t contain their excitement',
-]
-
-export default function Page() {
-  const [started, setStarted] = useState(false)
-  const [script, setScript] = useState<Action[]>(DEFAULT_SCRIPT)
-  const [prompt, setPrompt] = useState('')
-  const [loading, setLoading] = useState(false)
-  const stableScript = useMemo(() => script, [script])
-  const state = useDirector(stableScript, STAGE_W, started && !loading)
-
-  const charTop = CHAR_FLOOR - 295
-
-  async function handleDirect(text?: string) {
-    const input = text || prompt
-    if (!input.trim() || loading) return
-
-    setLoading(true)
-    try {
-      const res = await fetch('/api/direct', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: input }),
-      })
-      const data = await res.json()
-      if (data.error) throw new Error(data.error)
-      setScript(data.script)
-      if (!started) setStarted(true)
-    } catch (e) {
-      console.error('[direct] error:', e)
-    } finally {
-      setLoading(false)
-    }
-  }
-
+export default function HomePage() {
   return (
-    <div className="stage-outer">
-      <div className="stage-title">Muppet Stage — v0.1</div>
+    <div className="min-h-screen flex flex-col items-center justify-center px-4 py-12">
+      {/* Title */}
+      <div className="flex items-center gap-2.5 mb-2">
+        <Clapperboard className="w-5 h-5 text-white/25" />
+        <h1 className="text-lg uppercase tracking-[0.15em] text-white/40 font-semibold">
+          Muppet Stage
+        </h1>
+      </div>
+      <p className="text-sm text-white/20 mb-10">Pick a stage to perform on</p>
 
-      <div style={{ position: 'relative' }}>
-        <Stage>
-          {/* Character */}
-          <div
-            style={{
-              position: 'absolute',
-              left: state.x,
-              top: charTop,
-              width: 200,
-              willChange: 'left',
-            }}
+      {/* Stage cards */}
+      <div className="flex gap-5">
+        {STAGES.map(stage => (
+          <a
+            key={stage.href}
+            href={stage.href}
+            className="group w-72 bg-white/[0.03] border border-white/[0.06] rounded-xl overflow-hidden
+                       transition-all hover:bg-white/[0.06] hover:border-white/[0.12] hover:shadow-2xl"
           >
-            <Puppet
-              mouthOpen={state.mouthOpen}
-              lookDir={state.lookDir}
-              headTilt={state.headTilt}
-              emotion={state.emotion}
-              isWalking={state.isWalking}
-              isTalking={state.isTalking}
-            />
-          </div>
-
-          {/* Subtitle */}
-          <div className={`subtitle ${state.isTalking ? 'visible' : ''}`}>
-            {state.spokenText}
-          </div>
-        </Stage>
-
-        {/* Click-to-start overlay */}
-        {!started && !loading && (
-          <div
-            onClick={() => setStarted(true)}
-            style={{
-              position: 'absolute', inset: 0,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'rgba(0,0,0,0.55)',
-              cursor: 'pointer',
-              borderRadius: 6,
-            }}
-          >
-            <div style={{
-              color: '#fff', fontSize: 22, fontWeight: 600,
-              background: 'rgba(255,255,255,0.12)',
-              border: '2px solid rgba(255,255,255,0.3)',
-              padding: '14px 36px', borderRadius: 40,
-              letterSpacing: '0.06em',
-            }}>
-              &#9654; Click to start
+            {/* Preview */}
+            <div className="relative h-40 bg-white/[0.02] overflow-hidden">
+              {stage.preview}
+              <div className="absolute top-2 right-2 text-[9px] font-semibold uppercase tracking-wider
+                              bg-white/10 text-white/40 px-2 py-0.5 rounded-full backdrop-blur-sm">
+                {stage.tag}
+              </div>
             </div>
-          </div>
-        )}
 
-        {/* Loading overlay */}
-        {loading && (
-          <div
-            style={{
-              position: 'absolute', inset: 0,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'rgba(0,0,0,0.55)',
-              borderRadius: 6,
-            }}
-          >
-            <div style={{
-              color: '#fff', fontSize: 18, fontWeight: 500,
-              letterSpacing: '0.04em',
-            }}>
-              Writing the script...
+            {/* Info */}
+            <div className="p-4 space-y-2">
+              <h2 className="text-sm font-semibold text-white/70 group-hover:text-white/90 transition-colors">
+                {stage.title}
+              </h2>
+              <p className="text-[11px] text-white/30 leading-relaxed">
+                {stage.description}
+              </p>
             </div>
-          </div>
-        )}
+          </a>
+        ))}
       </div>
 
-      {/* Director input */}
-      <div className="director-panel">
-        <form
-          onSubmit={(e) => { e.preventDefault(); handleDirect() }}
-          style={{ display: 'flex', gap: 10, width: '100%' }}
+      {/* Tools links */}
+      <div className="flex items-center gap-4 mt-10">
+        <a
+          href="/scenes"
+          className="text-xs text-white/25 hover:text-white/50 transition-colors flex items-center gap-1.5"
         >
-          <input
-            type="text"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Describe a situation... e.g. 'The character is terrified of the plant'"
-            disabled={loading}
-            className="director-input"
-          />
-          <button
-            type="submit"
-            disabled={loading || !prompt.trim()}
-            className="director-btn"
-          >
-            {loading ? 'Writing...' : 'Direct!'}
-          </button>
-        </form>
-
-        <div className="director-examples">
-          {EXAMPLES.map((ex, i) => (
-            <button
-              key={i}
-              className="example-btn"
-              disabled={loading}
-              onClick={() => { setPrompt(ex); handleDirect(ex) }}
-            >
-              {ex}
-            </button>
-          ))}
-        </div>
+          <Layers className="w-3.5 h-3.5" />
+          Scene Editor
+        </a>
+        <div className="w-px h-3 bg-white/10" />
+        <a
+          href="/characters"
+          className="text-xs text-white/25 hover:text-white/50 transition-colors flex items-center gap-1.5"
+        >
+          <FlaskConical className="w-3.5 h-3.5" />
+          Character Lab
+        </a>
       </div>
     </div>
   )

@@ -1,0 +1,57 @@
+{
+  "name": "Cat Stage",
+  "canvas": { "width": 960, "height": 540 },
+  "layers": [
+    {
+      "id": "bg",
+      "asset": "cat-scene-bg.png",
+      "x": 0, "y": 0, "width": 960, "height": 540,
+      "z": 0, "visible": true, "locked": true, "role": "background"
+    },
+    {
+      "id": "tail",
+      "asset": "cat-tail.png",
+      "x": 382, "y": 253, "width": 120, "height": 215,
+      "z": 1, "visible": true, "locked": false, "role": "character"
+    },
+    {
+      "id": "legs",
+      "asset": "cat-legs.png",
+      "x": 379, "y": 256, "width": 140, "height": 250,
+      "z": 2, "visible": true, "locked": false, "role": "character"
+    },
+    {
+      "id": "body",
+      "asset": "cat-body-update.png",
+      "x": 369, "y": 155, "width": 170, "height": 302,
+      "z": 3, "visible": true, "locked": false, "role": "character"
+    },
+    {
+      "id": "head",
+      "asset": "cat-head.jpeg",
+      "x": 373, "y": 148, "width": 160, "height": 286,
+      "z": 4, "visible": true, "locked": false, "role": "head"
+    }
+  ],
+  "headVariants": {
+    "neutral": "cat-head.jpeg",
+    "happy": "cat-head-happy.png",
+    "angry": "cat-head-angry.png",
+    "bored": "cat-head-bored.png",
+    "surprised": "head-surprised.png",
+    "smug": "head-half-closed-eyes.png",
+    "content": "head-closed-eyes.jpeg",
+    "looking-up": "head-look-up.png",
+    "looking-down": "head-look-down.png",
+    "looking-right": "head-right.png"
+  },
+  "mouthVariants": {
+    "D": "head-mouth-D.png",
+    "E": "head-mouth-E.png",
+    "H": "head-mouth-H.jpeg"
+  },
+  "bgVariants": {
+    "default": "cat-scene-bg.png",
+    "lights-off": "cat-bg-light-off.png"
+  }
+}

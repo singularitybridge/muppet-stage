@@ -1,0 +1,170 @@
+'use client'
+
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { PHONEME_TO_MOUTH, type ScenePuppetState } from '@/lib/scene-types'
+
+// Emotions match headVariants keys in scene.json
+export type SceneEmotion =
+  | 'neutral' | 'happy' | 'angry' | 'bored' | 'surprised'
+  | 'smug' | 'content' | 'looking-up' | 'looking-down' | 'looking-right'
+
+export type SceneAction =
+  | { type: 'moveTo'; x: number; ms: number }
+  | { type: 'emotion'; value: SceneEmotion }
+  | { type: 'say'; text: string }
+  | { type: 'wait'; ms: number }
+  | { type: 'background'; value: string }
+
+interface Phoneme { start: number; end: number; value: string; open: number }
+
+const INITIAL: ScenePuppetState = {
+  x: 0,
+  emotion: 'neutral',
+  mouthShape: '',
+  bgVariant: 'default',
+  isWalking: false,
+  isTalking: false,
+  spokenText: '',
+}
+
+function eio(t: number) { return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t }
+function lerp(a: number, b: number, t: number) { return a + (b - a) * t }
+function sleep(ms: number) { return new Promise<void>(r => setTimeout(r, ms)) }
+
+export function useSceneDirector(script: SceneAction[], enabled = true) {
+  const [state, setState] = useState<ScenePuppetState>(INITIAL)
+  const ref = useRef<ScenePuppetState>(INITIAL)
+  const dead = useRef(false)
+
+  const set = useCallback((up: (s: ScenePuppetState) => ScenePuppetState) => {
+    setState(prev => { const next = up(prev); ref.current = next; return next })
+  }, [])
+
+  const tween = useCallback((ms: number, fn: (t: number) => void) =>
+    new Promise<void>(resolve => {
+      const t0 = performance.now()
+      const tick = () => {
+        if (dead.current) { resolve(); return }
+        const t = Math.min((performance.now() - t0) / ms, 1)
+        fn(eio(t))
+        t < 1 ? requestAnimationFrame(tick) : resolve()
+      }
+      requestAnimationFrame(tick)
+    }), [])
+
+  useEffect(() => {
+    if (!enabled) return
+    dead.current = false
+    set(() => INITIAL)
+    ref.current = INITIAL
+
+    const run = async (action: SceneAction): Promise<void> => {
+      if (dead.current) return
+
+      switch (action.type) {
+        case 'moveTo': {
+          const x0 = ref.current.x
+          set(p => ({ ...p, isWalking: true }))
+          await tween(action.ms, t => {
+            set(p => ({ ...p, x: lerp(x0, action.x, t) }))
+          })
+          set(p => ({ ...p, isWalking: false }))
+          break
+        }
+
+        case 'emotion':
+          set(p => ({ ...p, emotion: action.value }))
+          break
+
+        case 'background':
+          set(p => ({ ...p, bgVariant: action.value }))
+          break
+
+        case 'say': {
+          let phonemes: Phoneme[] = []
+          let blobUrl = ''
+
+          try {
+            const res = await fetch('/api/speak', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: action.text }),
+            })
+            const data = await res.json()
+            if (data.error) throw new Error(data.error)
+
+            const bytes = Uint8Array.from(atob(data.audio), c => c.charCodeAt(0))
+            const blob = new Blob([bytes], { type: 'audio/mpeg' })
+            blobUrl = URL.createObjectURL(blob)
+            phonemes = data.phonemes
+          } catch (e) {
+            console.warn('[say] API error — falling back to mouth cycling:', e)
+          }
+
+          set(p => ({ ...p, isTalking: true, spokenText: action.text }))
+          const timers: ReturnType<typeof setTimeout>[] = []
+
+          if (blobUrl && phonemes.length > 0) {
+            const audio = new Audio(blobUrl)
+            audio.play().catch(console.warn)
+
+            // Schedule mouth shape changes from phoneme data
+            phonemes.forEach(cue => {
+              const mouth = PHONEME_TO_MOUTH[cue.value] ?? ''
+              timers.push(setTimeout(() => {
+                if (!dead.current) set(p => ({ ...p, mouthShape: mouth }))
+              }, cue.start * 1000))
+            })
+
+            const lastCue = phonemes.at(-1)!
+            await new Promise<void>(resolve => {
+              audio.onended = () => resolve()
+              audio.onerror = () => resolve()
+              timers.push(setTimeout(resolve, (lastCue.end + 0.3) * 1000))
+            })
+
+            URL.revokeObjectURL(blobUrl)
+          } else {
+            // Fallback: cycle through mouth shapes
+            const shapes = ['', 'D', 'E', 'D', 'H', 'E', 'D', '']
+            const t0 = performance.now()
+            await new Promise<void>(resolve => {
+              const animate = () => {
+                if (dead.current) { resolve(); return }
+                const t = (performance.now() - t0) / 1000
+                if (t > 4) { resolve(); return }
+                const idx = Math.floor(t * 8) % shapes.length
+                set(p => p.isTalking ? { ...p, mouthShape: shapes[idx] } : p)
+                requestAnimationFrame(animate)
+              }
+              requestAnimationFrame(animate)
+            })
+          }
+
+          timers.forEach(clearTimeout)
+          set(p => ({ ...p, isTalking: false, mouthShape: '', spokenText: '' }))
+          break
+        }
+
+        case 'wait':
+          await sleep(action.ms)
+          break
+      }
+    }
+
+    let active = true
+    ;(async () => {
+      for (const action of script) {
+        if (!active || dead.current) break
+        await run(action)
+      }
+    })()
+
+    return () => {
+      active = false
+      dead.current = true
+    }
+  }, [script, tween, set, enabled])
+
+  return state
+}

@@ -3,11 +3,12 @@ import { readFile } from 'fs/promises'
 import { join } from 'path'
 
 export async function POST(req: NextRequest) {
-  const { prompt } = (await req.json()) as { prompt: string }
+  const { prompt, mode } = (await req.json()) as { prompt: string; mode?: string }
 
-  // Read the director system prompt from file
+  // Pick prompt file based on mode
+  const promptFile = mode === 'scene' ? 'director-scene.md' : 'director-classic.md'
   const systemPrompt = await readFile(
-    join(process.cwd(), 'prompts', 'director.md'),
+    join(process.cwd(), 'prompts', promptFile),
     'utf-8',
   )
 

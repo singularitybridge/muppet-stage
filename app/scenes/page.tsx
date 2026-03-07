@@ -1,0 +1,1051 @@
+'use client'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import ReactCrop, { type Crop } from 'react-image-crop'
+import 'react-image-crop/dist/ReactCrop.css'
+import {
+  ArrowLeft, Check, Crop as CropIcon, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
+  Lock, Minus, Move, Plus, RotateCcw, Save, Scissors, Trash2, Unlock, X,
+} from 'lucide-react'
+import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+interface Layer {
+  id: string
+  asset: string
+  x: number
+  y: number
+  width: number
+  height: number
+  z: number
+  visible: boolean
+  locked: boolean
+  role: string
+}
+
+interface SceneConfig {
+  name: string
+  canvas: { width: number; height: number }
+  layers: Layer[]
+  headVariants?: Record<string, string>
+  mouthVariants?: Record<string, string>
+  bgVariants?: Record<string, string>
+}
+
+type Mode = 'assets' | 'compose'
+type Tool = 'none' | 'bg-removal' | 'crop'
+
+const SCENE_SLUG = 'cat-stage'
+
+// ─── Page ────────────────────────────────────────────────────────────────────
+
+export default function ScenesPage() {
+  const [config, setConfig] = useState<SceneConfig | null>(null)
+  const [assets, setAssets] = useState<string[]>([])
+  const [mode, setMode] = useState<Mode>('compose')
+  const [selectedLayer, setSelectedLayer] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [dirty, setDirty] = useState(false)
+  const [previewAsset, setPreviewAsset] = useState<string | null>(null)
+
+  // Drag state
+  const [dragging, setDragging] = useState<string | null>(null)
+  const dragOffset = useRef({ x: 0, y: 0 })
+  const canvasRef = useRef<HTMLDivElement>(null)
+
+  // Tools state
+  const [activeTool, setActiveTool] = useState<Tool>('none')
+
+  // BG Removal state
+  const [bgModels, setBgModels] = useState<BgModel[]>(() => {
+    if (typeof window === 'undefined') return ['birefnet', 'bria-rmbg', 'rembg']
+    try {
+      const saved = localStorage.getItem('muppet-bg-models')
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      }
+    } catch {}
+    return ['birefnet', 'bria-rmbg', 'rembg']
+  })
+  const [bgResults, setBgResults] = useState<BgResult[]>([])
+  const [bgRunning, setBgRunning] = useState(false)
+  const [bgSelected, setBgSelected] = useState<number | null>(null)
+  const [bgHovered, setBgHovered] = useState<number | null>(null)
+
+  // Crop state
+  const [crop, setCrop] = useState<Crop>()
+  const [croppedDataUrl, setCroppedDataUrl] = useState<string | null>(null)
+  const cropImgRef = useRef<HTMLImageElement>(null)
+
+  // Head/mouth preview state (for live preview on canvas)
+  const [previewHead, setPreviewHead] = useState<string | null>(null)
+  const [previewMouth, setPreviewMouth] = useState<string | null>(null)
+
+  // Load scene
+  useEffect(() => {
+    fetch(`/api/scenes/${SCENE_SLUG}`)
+      .then(r => r.json())
+      .then(data => {
+        if (data.config) setConfig(data.config)
+        if (data.assets) setAssets(data.assets)
+      })
+  }, [])
+
+  // Reset tools when switching assets
+  useEffect(() => {
+    setActiveTool('none')
+    setBgResults([])
+    setBgSelected(null)
+    setBgHovered(null)
+    setBgRunning(false)
+    setCrop(undefined)
+    setCroppedDataUrl(null)
+  }, [previewAsset])
+
+  // Save scene
+  async function handleSave() {
+    if (!config) return
+    setSaving(true)
+    try {
+      await fetch(`/api/scenes/${SCENE_SLUG}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(config),
+      })
+      setDirty(false)
+    } catch (e) {
+      console.error('Save failed:', e)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // Update a layer
+  const updateLayer = useCallback((id: string, patch: Partial<Layer>) => {
+    setConfig(prev => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        layers: prev.layers.map(l => l.id === id ? { ...l, ...patch } : l),
+      }
+    })
+    setDirty(true)
+  }, [])
+
+  // Remove layer
+  function removeLayer(id: string) {
+    setConfig(prev => {
+      if (!prev) return prev
+      return { ...prev, layers: prev.layers.filter(l => l.id !== id) }
+    })
+    if (selectedLayer === id) setSelectedLayer(null)
+    setDirty(true)
+  }
+
+  // Add asset as new layer
+  function addAssetAsLayer(asset: string) {
+    if (!config) return
+    const maxZ = Math.max(0, ...config.layers.map(l => l.z))
+    const newLayer: Layer = {
+      id: asset.replace(/\.[^.]+$/, ''),
+      asset,
+      x: 100,
+      y: 100,
+      width: 150,
+      height: 200,
+      z: maxZ + 1,
+      visible: true,
+      locked: false,
+      role: 'prop',
+    }
+    setConfig({ ...config, layers: [...config.layers, newLayer] })
+    setDirty(true)
+  }
+
+  // Canvas drag handlers
+  function handleCanvasMouseDown(layerId: string, e: React.MouseEvent) {
+    const layer = config?.layers.find(l => l.id === layerId)
+    if (!layer || layer.locked) return
+    e.preventDefault()
+    setDragging(layerId)
+    setSelectedLayer(layerId)
+    const rect = canvasRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const scale = rect.width / (config?.canvas.width ?? 960)
+    dragOffset.current = {
+      x: (e.clientX - rect.left) / scale - layer.x,
+      y: (e.clientY - rect.top) / scale - layer.y,
+    }
+  }
+
+  useEffect(() => {
+    if (!dragging || !config) return
+
+    function handleMove(e: MouseEvent) {
+      const rect = canvasRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const scale = rect.width / (config?.canvas.width ?? 960)
+      const x = Math.round((e.clientX - rect.left) / scale - dragOffset.current.x)
+      const y = Math.round((e.clientY - rect.top) / scale - dragOffset.current.y)
+      updateLayer(dragging!, { x, y })
+    }
+
+    function handleUp() {
+      setDragging(null)
+    }
+
+    window.addEventListener('mousemove', handleMove)
+    window.addEventListener('mouseup', handleUp)
+    return () => {
+      window.removeEventListener('mousemove', handleMove)
+      window.removeEventListener('mouseup', handleUp)
+    }
+  }, [dragging, config, updateLayer])
+
+  // Move layer z-order
+  function moveLayerZ(id: string, dir: 1 | -1) {
+    if (!config) return
+    const sorted = [...config.layers].sort((a, b) => a.z - b.z)
+    const idx = sorted.findIndex(l => l.id === id)
+    if (idx < 0) return
+    const swapIdx = idx + dir
+    if (swapIdx < 0 || swapIdx >= sorted.length) return
+    const tmpZ = sorted[idx].z
+    const otherZ = sorted[swapIdx].z
+    setConfig({
+      ...config,
+      layers: config.layers.map(l => {
+        if (l.id === id) return { ...l, z: otherZ }
+        if (l.id === sorted[swapIdx].id) return { ...l, z: tmpZ }
+        return l
+      }),
+    })
+    setDirty(true)
+  }
+
+  // ── BG Removal ──────────────────────────────────────────────────────────────
+
+  async function runBgRemoval() {
+    if (!previewAsset || bgModels.length === 0) return
+    setBgRunning(true)
+    setBgResults([])
+    setBgSelected(null)
+    setBgHovered(null)
+
+    // Load original image as data URL
+    const imgRes = await fetch(`/scenes/${SCENE_SLUG}/assets/${previewAsset}`)
+    const blob = await imgRes.blob()
+    const dataUrl = await new Promise<string>(resolve => {
+      const reader = new FileReader()
+      reader.onloadend = () => resolve(reader.result as string)
+      reader.readAsDataURL(blob)
+    })
+
+    try {
+      const res = await fetch('/api/remove-background', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ models: bgModels, imageDataUrl: dataUrl }),
+      })
+
+      const reader = res.body?.getReader()
+      if (!reader) return
+      const decoder = new TextDecoder()
+      let buffer = ''
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+
+        const lines = buffer.split('\n\n')
+        buffer = lines.pop() || ''
+
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue
+          try {
+            const event = JSON.parse(line.slice(6))
+            if (event.type === 'result' && event.result) {
+              setBgResults(prev => [...prev, event.result])
+            }
+          } catch {}
+        }
+      }
+    } catch (e) {
+      console.error('BG removal failed:', e)
+    } finally {
+      setBgRunning(false)
+    }
+  }
+
+  async function saveBgResult(asNew: boolean) {
+    if (bgSelected === null || !previewAsset) return
+    const result = bgResults[bgSelected]
+    if (!result?.imageBytes) return
+
+    const baseName = previewAsset.replace(/\.[^.]+$/, '')
+    const filename = asNew ? `${baseName}-nobg.png` : previewAsset
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename,
+        dataUrl: `data:image/png;base64,${result.imageBytes}`,
+      }),
+    })
+
+    // Refresh assets list
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    if (asNew) setPreviewAsset(`${baseName}-nobg.png`)
+    setActiveTool('none')
+    setBgResults([])
+    setBgSelected(null)
+    setBgHovered(null)
+  }
+
+  // ── Crop ────────────────────────────────────────────────────────────────────
+
+  function applyCrop() {
+    const img = cropImgRef.current
+    if (!img || !crop || !crop.width || !crop.height) return
+
+    const canvas = document.createElement('canvas')
+    const scaleX = img.naturalWidth / img.width
+    const scaleY = img.naturalHeight / img.height
+    canvas.width = crop.width * scaleX
+    canvas.height = crop.height * scaleY
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(
+      img,
+      crop.x * scaleX,
+      crop.y * scaleY,
+      crop.width * scaleX,
+      crop.height * scaleY,
+      0, 0,
+      canvas.width,
+      canvas.height,
+    )
+    setCroppedDataUrl(canvas.toDataURL('image/png'))
+  }
+
+  async function saveCrop(asNew: boolean) {
+    if (!croppedDataUrl || !previewAsset) return
+
+    const baseName = previewAsset.replace(/\.[^.]+$/, '')
+    const filename = asNew ? `${baseName}-cropped.png` : previewAsset
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, dataUrl: croppedDataUrl }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    if (asNew) setPreviewAsset(`${baseName}-cropped.png`)
+    setActiveTool('none')
+    setCrop(undefined)
+    setCroppedDataUrl(null)
+  }
+
+  // ── Preview image source ───────────────────────────────────────────────────
+
+  function getPreviewSrc(): string {
+    if (!previewAsset) return ''
+    // BG removal: hover or selected result replaces main preview
+    const bgIdx = bgHovered ?? bgSelected
+    if (bgIdx !== null && bgResults[bgIdx]?.imageBytes) {
+      return `data:image/png;base64,${bgResults[bgIdx].imageBytes}`
+    }
+    // Crop: show cropped result
+    if (croppedDataUrl) return croppedDataUrl
+    return `${assetBase}/${previewAsset}`
+  }
+
+  // ── Render ──────────────────────────────────────────────────────────────────
+
+  if (!config) {
+    return (
+      <div className="min-h-screen flex items-center justify-center text-white/40">
+        Loading scene...
+      </div>
+    )
+  }
+
+  const sortedLayers = [...config.layers].sort((a, b) => a.z - b.z)
+  const selectedLayerData = config.layers.find(l => l.id === selectedLayer)
+  const assetBase = `/scenes/${SCENE_SLUG}/assets`
+  const showToolsPanel = mode === 'assets' && previewAsset
+  const showCheckerboard = (bgHovered !== null || bgSelected !== null) && bgResults.some(r => r.imageBytes)
+
+  return (
+    <div className="h-screen bg-stage-bg flex flex-col overflow-hidden">
+      {/* ── Top bar ── */}
+      <div className="h-12 border-b border-white/[0.06] flex items-center px-4 gap-3 shrink-0">
+        <a href="/" className="text-white/30 hover:text-white/60 transition-colors">
+          <ArrowLeft className="w-4 h-4" />
+        </a>
+        <div className="w-px h-5 bg-white/10" />
+        <h1 className="text-sm font-semibold text-white/70 flex items-center gap-2">
+          <Layers className="w-4 h-4" />
+          {config.name}
+        </h1>
+        <span className="text-[10px] text-white/20 bg-white/5 px-1.5 py-0.5 rounded">
+          {config.canvas.width}x{config.canvas.height}
+        </span>
+
+        <div className="ml-auto flex items-center gap-2">
+          {dirty && <span className="text-[10px] text-amber-400/60">unsaved</span>}
+          <button
+            onClick={handleSave}
+            disabled={saving || !dirty}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                       bg-white/10 text-white/70 border border-white/[0.08]
+                       hover:bg-white/[0.15] transition-colors
+                       disabled:opacity-30 disabled:cursor-default"
+          >
+            <Save className="w-3.5 h-3.5" />
+            {saving ? 'Saving...' : 'Save'}
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-1 overflow-hidden">
+        {/* ── Sidebar ── */}
+        <div className="w-72 border-r border-white/[0.06] flex flex-col shrink-0">
+          {/* Mode tabs */}
+          <div className="flex border-b border-white/[0.06]">
+            <button
+              onClick={() => { setMode('compose'); setPreviewAsset(null) }}
+              className={`flex-1 py-2.5 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors
+                ${mode === 'compose' ? 'text-white/80 bg-white/[0.04]' : 'text-white/30 hover:text-white/50'}`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              Composition
+            </button>
+            <button
+              onClick={() => setMode('assets')}
+              className={`flex-1 py-2.5 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors
+                ${mode === 'assets' ? 'text-white/80 bg-white/[0.04]' : 'text-white/30 hover:text-white/50'}`}
+            >
+              <Image className="w-3.5 h-3.5" />
+              Assets ({assets.length})
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto">
+            {mode === 'compose' ? (
+              /* ── Layers list ── */
+              <div className="p-2 flex flex-col gap-1">
+                {[...sortedLayers].reverse().map(layer => (
+                  <div
+                    key={layer.id}
+                    onClick={() => setSelectedLayer(layer.id)}
+                    className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors
+                      ${selectedLayer === layer.id
+                        ? 'bg-white/[0.08] text-white/80'
+                        : 'text-white/40 hover:bg-white/[0.04] hover:text-white/60'}`}
+                  >
+                    <GripVertical className="w-3 h-3 text-white/15 shrink-0" />
+                    <div className="w-8 h-8 rounded bg-white/[0.04] overflow-hidden shrink-0 flex items-center justify-center">
+                      {layer.visible && (
+                        <img src={`${assetBase}/${layer.asset}`} alt="" className="w-full h-full object-cover" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="truncate font-medium">{layer.id}</div>
+                      <div className="text-[10px] text-white/20">{layer.role}</div>
+                    </div>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); updateLayer(layer.id, { visible: !layer.visible }) }}
+                      className="text-white/20 hover:text-white/50 transition-colors"
+                    >
+                      {layer.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    </button>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); updateLayer(layer.id, { locked: !layer.locked }) }}
+                      className="text-white/20 hover:text-white/50 transition-colors"
+                    >
+                      {layer.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              /* ── Assets grid ── */
+              <div className="p-2 grid grid-cols-2 gap-2">
+                {assets.map(asset => {
+                  const inScene = config.layers.some(l => l.asset === asset)
+                  const isPreview = previewAsset === asset
+                  return (
+                    <div key={asset} className="group relative">
+                      <div
+                        className={`aspect-square rounded-lg bg-white/[0.03] border overflow-hidden
+                                    transition-colors cursor-pointer
+                                    ${isPreview ? 'border-blue-400/40' : 'border-white/[0.06] hover:border-white/[0.12]'}`}
+                        onClick={() => setPreviewAsset(asset)}
+                      >
+                        <img src={`${assetBase}/${asset}`} alt={asset} className="w-full h-full object-cover" />
+                      </div>
+                      <div className="mt-1 text-[10px] text-white/30 truncate px-0.5">{asset}</div>
+                      {inScene && (
+                        <div className="absolute top-1 right-1 text-[8px] bg-green-500/20 text-green-400/70 px-1 py-0.5 rounded">
+                          in scene
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* ── Asset info panel ── */}
+          {mode === 'assets' && previewAsset && (
+            <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
+              <div className="text-xs font-semibold text-white/60 truncate">{previewAsset}</div>
+              <div className="text-[10px] text-white/30">
+                {config.layers.some(l => l.asset === previewAsset) ? 'Already in scene' : 'Not in scene'}
+              </div>
+              {!config.layers.some(l => l.asset === previewAsset) && (
+                <button
+                  onClick={() => addAssetAsLayer(previewAsset)}
+                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                             bg-white/10 text-white/70 border border-white/[0.08]
+                             hover:bg-white/[0.15] transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add to scene
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* ── Selected layer props ── */}
+          {mode === 'compose' && selectedLayerData && (
+            <div className="border-t border-white/[0.06] p-3 space-y-3">
+              <div className="text-xs font-semibold text-white/60 flex items-center justify-between">
+                {selectedLayerData.id}
+                <button
+                  onClick={() => removeLayer(selectedLayerData.id)}
+                  className="text-red-400/50 hover:text-red-400/80 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <PropInput label="X" value={selectedLayerData.x} onChange={v => updateLayer(selectedLayerData.id, { x: v })} />
+                <PropInput label="Y" value={selectedLayerData.y} onChange={v => updateLayer(selectedLayerData.id, { y: v })} />
+                <PropInput label="W" value={selectedLayerData.width} onChange={v => updateLayer(selectedLayerData.id, { width: v })} />
+                <PropInput label="H" value={selectedLayerData.height} onChange={v => updateLayer(selectedLayerData.id, { height: v })} />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-white/30">Z-order</span>
+                <button
+                  onClick={() => moveLayerZ(selectedLayerData.id, -1)}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-white/[0.04] text-white/30 hover:text-white/60 transition-colors"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="text-xs text-white/50 w-6 text-center">{selectedLayerData.z}</span>
+                <button
+                  onClick={() => moveLayerZ(selectedLayerData.id, 1)}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-white/[0.04] text-white/30 hover:text-white/60 transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ── Center: Canvas / Preview area ── */}
+        <div className="flex-1 flex items-center justify-center p-6 overflow-auto bg-[#0a0912]">
+          {mode === 'assets' && previewAsset ? (
+            /* ── Asset preview ── */
+            <div className="flex flex-col items-center gap-4 w-full h-full justify-center">
+              <div
+                className="relative rounded-lg overflow-hidden shadow-2xl bg-neutral-900 border border-white/[0.06] flex items-center justify-center"
+                style={{
+                  maxWidth: '80%',
+                  maxHeight: 'calc(100vh - 180px)',
+                  ...(showCheckerboard ? {
+                    backgroundImage: 'repeating-conic-gradient(#333 0% 25%, #222 0% 50%)',
+                    backgroundSize: '16px 16px',
+                  } : {}),
+                }}
+              >
+                {activeTool === 'crop' && !croppedDataUrl ? (
+                  <ReactCrop crop={crop} onChange={c => setCrop(c)}>
+                    <img
+                      ref={cropImgRef}
+                      src={`${assetBase}/${previewAsset}`}
+                      alt={previewAsset}
+                      className="block max-w-full max-h-[calc(100vh-200px)] object-contain"
+                    />
+                  </ReactCrop>
+                ) : (
+                  <img
+                    src={getPreviewSrc()}
+                    alt={previewAsset}
+                    className="block max-w-full max-h-[calc(100vh-200px)] object-contain"
+                  />
+                )}
+              </div>
+              <span className="text-xs text-white/30">{previewAsset}</span>
+            </div>
+          ) : (
+            /* ── Composition canvas ── */
+            <div
+              ref={canvasRef}
+              className="relative bg-neutral-900 rounded-lg shadow-2xl overflow-hidden"
+              style={{
+                width: config.canvas.width,
+                height: config.canvas.height,
+                maxWidth: '100%',
+                aspectRatio: `${config.canvas.width} / ${config.canvas.height}`,
+              }}
+              onClick={() => setSelectedLayer(null)}
+            >
+              <div
+                className="absolute inset-0 opacity-[0.03]"
+                style={{
+                  backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
+                  backgroundSize: '20px 20px',
+                }}
+              />
+              {sortedLayers.map(layer => {
+                if (!layer.visible) return null
+                const isSelected = selectedLayer === layer.id
+
+                // Swap head asset when previewing head/mouth variants
+                let layerAsset = layer.asset
+                if (layer.role === 'head') {
+                  if (previewMouth && config.mouthVariants?.[previewMouth]) {
+                    layerAsset = config.mouthVariants[previewMouth]
+                  } else if (previewHead && config.headVariants?.[previewHead]) {
+                    layerAsset = config.headVariants[previewHead]
+                  }
+                }
+
+                return (
+                  <div
+                    key={layer.id}
+                    style={{
+                      position: 'absolute',
+                      left: layer.x,
+                      top: layer.y,
+                      width: layer.width,
+                      height: layer.height,
+                      zIndex: layer.z,
+                      cursor: layer.locked ? 'default' : 'move',
+                      outline: isSelected ? '2px solid rgba(100,150,255,0.5)' : 'none',
+                      outlineOffset: 1,
+                    }}
+                    onClick={(e) => { e.stopPropagation(); setSelectedLayer(layer.id) }}
+                    onMouseDown={(e) => handleCanvasMouseDown(layer.id, e)}
+                  >
+                    <img
+                      src={`${assetBase}/${layerAsset}`}
+                      alt={layer.id}
+                      className="w-full h-full object-contain pointer-events-none"
+                      draggable={false}
+                    />
+                    {isSelected && !layer.locked && (
+                      <div className="absolute -top-5 left-0 text-[9px] text-blue-300/60 whitespace-nowrap flex items-center gap-1">
+                        <Move className="w-2.5 h-2.5" />
+                        {layer.id}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* ── Right: Variants panel (compose mode) ── */}
+        {mode === 'compose' && config.headVariants && (
+          <div className="w-72 border-l border-white/[0.06] flex flex-col shrink-0 overflow-y-auto">
+            {/* Head variants */}
+            <div className="p-3 border-b border-white/[0.06] space-y-2">
+              <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Head Expressions</div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {Object.entries(config.headVariants).map(([key, asset]) => (
+                  <button
+                    key={key}
+                    onMouseEnter={() => setPreviewHead(key)}
+                    onMouseLeave={() => setPreviewHead(null)}
+                    onClick={() => setPreviewHead(prev => prev === key ? null : key)}
+                    className={`rounded-lg border overflow-hidden transition-all aspect-square
+                      ${previewHead === key
+                        ? 'border-blue-400/50 ring-1 ring-blue-400/20'
+                        : 'border-white/[0.06] hover:border-white/[0.15]'}`}
+                  >
+                    <div className="w-full h-full bg-white/[0.02] relative">
+                      <div
+                        className="absolute inset-0 opacity-[0.04]"
+                        style={{
+                          backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
+                          backgroundSize: '8px 8px',
+                        }}
+                      />
+                      <img
+                        src={`${assetBase}/${asset}`}
+                        alt={key}
+                        className="relative w-full h-full object-contain"
+                      />
+                    </div>
+                  </button>
+                ))}
+              </div>
+              <div className="text-[10px] text-white/30 text-center">
+                {previewHead || 'Hover to preview'}
+              </div>
+            </div>
+
+            {/* Mouth variants */}
+            {config.mouthVariants && (
+              <div className="p-3 border-b border-white/[0.06] space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Mouth Shapes</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {Object.entries(config.mouthVariants).map(([key, asset]) => (
+                    <button
+                      key={key}
+                      onMouseEnter={() => setPreviewMouth(key)}
+                      onMouseLeave={() => setPreviewMouth(null)}
+                      className={`rounded-lg border overflow-hidden transition-all aspect-square
+                        ${previewMouth === key
+                          ? 'border-amber-400/50 ring-1 ring-amber-400/20'
+                          : 'border-white/[0.06] hover:border-white/[0.15]'}`}
+                    >
+                      <div className="w-full h-full bg-white/[0.02] relative">
+                        <div
+                          className="absolute inset-0 opacity-[0.04]"
+                          style={{
+                            backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
+                            backgroundSize: '8px 8px',
+                          }}
+                        />
+                        <img
+                          src={`${assetBase}/${asset}`}
+                          alt={key}
+                          className="relative w-full h-full object-contain"
+                        />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <div className="text-[10px] text-white/30 text-center">
+                  {previewMouth ? `Mouth: ${previewMouth}` : 'Hover to preview'}
+                </div>
+              </div>
+            )}
+
+            {/* Background variants */}
+            {config.bgVariants && (
+              <div className="p-3 space-y-2">
+                <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Backgrounds</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {Object.entries(config.bgVariants).map(([key, asset]) => (
+                    <div key={key} className="rounded-lg border border-white/[0.06] overflow-hidden">
+                      <img
+                        src={`${assetBase}/${asset}`}
+                        alt={key}
+                        className="w-full aspect-video object-cover"
+                      />
+                      <div className="text-[10px] text-white/30 text-center py-1">{key}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ── Right: Tools panel (assets mode) ── */}
+        {showToolsPanel && (
+          <div className="w-72 border-l border-white/[0.06] flex flex-col shrink-0">
+            {/* Tool selector buttons */}
+            <div className="p-3 border-b border-white/[0.06] space-y-2 shrink-0">
+              <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Tools</div>
+              <div className="flex gap-2">
+                <button
+                  onClick={() => {
+                    setActiveTool(activeTool === 'bg-removal' ? 'none' : 'bg-removal')
+                    setCrop(undefined)
+                    setCroppedDataUrl(null)
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                             border transition-colors
+                             ${activeTool === 'bg-removal'
+                               ? 'bg-blue-500/20 border-blue-400/30 text-blue-300'
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  BG Remove
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveTool(activeTool === 'crop' ? 'none' : 'crop')
+                    setBgResults([])
+                    setBgSelected(null)
+                    setBgHovered(null)
+                    setCroppedDataUrl(null)
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                             border transition-colors
+                             ${activeTool === 'crop'
+                               ? 'bg-blue-500/20 border-blue-400/30 text-blue-300'
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                >
+                  <CropIcon className="w-3.5 h-3.5" />
+                  Crop
+                </button>
+              </div>
+            </div>
+
+            {/* ── BG Removal panel ── */}
+            {activeTool === 'bg-removal' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                {/* Scrollable content */}
+                <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                  {/* Model selection */}
+                  <div className="space-y-2">
+                    <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Models</div>
+                    {BG_MODELS.map(m => (
+                      <label key={m.id} className="flex items-center gap-2 text-xs text-white/60 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={bgModels.includes(m.id)}
+                          onChange={e => {
+                            setBgModels(prev => {
+                              const next = e.target.checked ? [...prev, m.id] : prev.filter(id => id !== m.id)
+                              if (next.length > 0) localStorage.setItem('muppet-bg-models', JSON.stringify(next))
+                              return next
+                            })
+                          }}
+                          className="rounded border-white/20 bg-white/5 text-blue-400 focus:ring-0 focus:ring-offset-0"
+                        />
+                        <span>{m.name}</span>
+                        <span className="text-white/20 ml-auto">{m.speed}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Run button */}
+                  <button
+                    onClick={runBgRemoval}
+                    disabled={bgRunning || bgModels.length === 0}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                               bg-blue-500/20 text-blue-300 border border-blue-400/20
+                               hover:bg-blue-500/30 transition-colors
+                               disabled:opacity-40 disabled:cursor-default"
+                  >
+                    {bgRunning ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Processing...
+                      </>
+                    ) : (
+                      <>
+                        <Scissors className="w-3.5 h-3.5" />
+                        Remove Background
+                      </>
+                    )}
+                  </button>
+
+                  {/* Results */}
+                  {bgResults.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Results</div>
+                      <div className="grid grid-cols-1 gap-2">
+                        {bgResults.map((result, i) => {
+                          const modelInfo = BG_MODELS.find(m => m.id === result.model)
+                          return (
+                            <div
+                              key={i}
+                              onClick={() => !result.error && setBgSelected(i)}
+                              onMouseEnter={() => !result.error && result.imageBytes && setBgHovered(i)}
+                              onMouseLeave={() => setBgHovered(null)}
+                              className={`rounded-lg border overflow-hidden cursor-pointer transition-all
+                                ${bgSelected === i
+                                  ? 'border-blue-400/50 bg-blue-500/10 ring-1 ring-blue-400/20'
+                                  : 'border-white/[0.08] bg-white/[0.02] hover:border-white/[0.15]'}
+                                ${result.error ? 'opacity-50 cursor-default' : ''}`}
+                            >
+                              {result.error ? (
+                                <div className="p-3 text-xs text-red-400/70">
+                                  <div className="font-medium">{modelInfo?.name}</div>
+                                  <div className="text-[10px] mt-1">{result.error}</div>
+                                </div>
+                              ) : result.loading ? (
+                                <div className="aspect-square flex flex-col items-center justify-center bg-white/[0.02]">
+                                  <Loader2 className="w-5 h-5 animate-spin text-white/20 mb-1" />
+                                  <span className="text-[10px] text-white/30">{modelInfo?.name}</span>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="aspect-square bg-neutral-900 relative">
+                                    <div
+                                      className="absolute inset-0 opacity-[0.06]"
+                                      style={{
+                                        backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
+                                        backgroundSize: '10px 10px',
+                                      }}
+                                    />
+                                    <img
+                                      src={`data:image/png;base64,${result.imageBytes}`}
+                                      alt={`${modelInfo?.name} result`}
+                                      className="relative w-full h-full object-contain"
+                                    />
+                                    {bgSelected === i && (
+                                      <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-blue-500 flex items-center justify-center">
+                                        <Check className="w-3 h-3 text-white" />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="px-2 py-1.5 flex items-center justify-between">
+                                    <span className="text-[11px] text-white/60 font-medium">{modelInfo?.name}</span>
+                                    {result.time && (
+                                      <span className="text-[10px] text-white/25">{result.time.toFixed(1)}s</span>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Sticky action buttons at bottom */}
+                {bgSelected !== null && (
+                  <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
+                    <button
+                      onClick={() => saveBgResult(false)}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-blue-500/20 text-blue-300 border border-blue-400/20
+                                 hover:bg-blue-500/30 transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save (Overwrite)
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => saveBgResult(true)}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                   bg-green-500/20 text-green-300 border border-green-400/20
+                                   hover:bg-green-500/30 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Save as New
+                      </button>
+                      <button
+                        onClick={() => { setBgResults([]); setBgSelected(null); setBgHovered(null) }}
+                        className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
+                                   bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                   hover:bg-white/[0.08] transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ── Crop panel ── */}
+            {activeTool === 'crop' && (
+              <div className="p-3 space-y-3">
+                <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Crop</div>
+                <p className="text-[11px] text-white/40">
+                  Drag on the image to select the crop area, then apply.
+                </p>
+
+                {!croppedDataUrl ? (
+                  <div className="flex gap-2">
+                    <button
+                      onClick={applyCrop}
+                      disabled={!crop?.width || !crop?.height}
+                      className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-blue-500/20 text-blue-300 border border-blue-400/20
+                                 hover:bg-blue-500/30 transition-colors
+                                 disabled:opacity-40 disabled:cursor-default"
+                    >
+                      <CropIcon className="w-3.5 h-3.5" />
+                      Apply Crop
+                    </button>
+                    <button
+                      onClick={() => setCrop(undefined)}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                 hover:bg-white/[0.08] transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="text-[11px] text-green-400/60">Crop preview ready</div>
+                    <button
+                      onClick={() => saveCrop(false)}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-blue-500/20 text-blue-300 border border-blue-400/20
+                                 hover:bg-blue-500/30 transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      Save (Overwrite)
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => saveCrop(true)}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                   bg-green-500/20 text-green-300 border border-green-400/20
+                                   hover:bg-green-500/30 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Save as New
+                      </button>
+                      <button
+                        onClick={() => { setCroppedDataUrl(null); setCrop(undefined) }}
+                        className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
+                                   bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                   hover:bg-white/[0.08] transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ─── Property input ──────────────────────────────────────────────────────────
+
+function PropInput({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-[10px] text-white/30 w-3">{label}</span>
+      <input
+        type="number"
+        value={value}
+        onChange={e => onChange(parseInt(e.target.value) || 0)}
+        className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-xs text-white/60
+                   outline-none focus:border-white/20 w-full"
+      />
+    </div>
+  )
+}
