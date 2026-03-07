@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactCrop, { type Crop } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import {
-  ArrowLeft, Check, Crop as CropIcon, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
+  ArrowLeft, Check, Crosshair, Crop as CropIcon, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
   Lock, Minus, Move, Plus, RotateCcw, Save, Scissors, Trash2, Unlock, X,
 } from 'lucide-react'
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
@@ -22,6 +22,7 @@ interface Layer {
   visible: boolean
   locked: boolean
   role: string
+  pivot?: [number, number] // normalized [0-1, 0-1] within the layer
 }
 
 interface SceneConfig {
@@ -52,6 +53,7 @@ export default function ScenesPage() {
 
   // Drag state
   const [dragging, setDragging] = useState<string | null>(null)
+  const [draggingPivot, setDraggingPivot] = useState(false)
   const dragOffset = useRef({ x: 0, y: 0 })
   const canvasRef = useRef<HTMLDivElement>(null)
 
@@ -79,10 +81,14 @@ export default function ScenesPage() {
   const [crop, setCrop] = useState<Crop>()
   const [croppedDataUrl, setCroppedDataUrl] = useState<string | null>(null)
   const cropImgRef = useRef<HTMLImageElement>(null)
+  const previewImgRef = useRef<HTMLImageElement>(null)
 
   // Head/mouth preview state (for live preview on canvas)
   const [previewHead, setPreviewHead] = useState<string | null>(null)
   const [previewMouth, setPreviewMouth] = useState<string | null>(null)
+
+  // Asset hover preview
+  const [hoveredAsset, setHoveredAsset] = useState<string | null>(null)
 
   // Load scene
   useEffect(() => {
@@ -188,15 +194,35 @@ export default function ScenesPage() {
     const layer = config?.layers.find(l => l.id === layerId)
     if (!layer || layer.locked) return
     e.preventDefault()
-    setDragging(layerId)
     setSelectedLayer(layerId)
+
     const rect = canvasRef.current?.getBoundingClientRect()
     if (!rect) return
     const scale = rect.width / (config?.canvas.width ?? 960)
+
+    // Alt+click: set pivot at click position within layer
+    if (e.altKey) {
+      const clickX = (e.clientX - rect.left) / scale
+      const clickY = (e.clientY - rect.top) / scale
+      const px = Math.max(0, Math.min(1, (clickX - layer.x) / layer.width))
+      const py = Math.max(0, Math.min(1, (clickY - layer.y) / layer.height))
+      updateLayer(layerId, { pivot: [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000] })
+      return
+    }
+
+    setDragging(layerId)
     dragOffset.current = {
       x: (e.clientX - rect.left) / scale - layer.x,
       y: (e.clientY - rect.top) / scale - layer.y,
     }
+  }
+
+  // Pivot drag handler
+  function handlePivotMouseDown(layerId: string, e: React.MouseEvent) {
+    e.stopPropagation()
+    e.preventDefault()
+    setDraggingPivot(true)
+    setDragging(layerId)
   }
 
   useEffect(() => {
@@ -206,13 +232,25 @@ export default function ScenesPage() {
       const rect = canvasRef.current?.getBoundingClientRect()
       if (!rect) return
       const scale = rect.width / (config?.canvas.width ?? 960)
-      const x = Math.round((e.clientX - rect.left) / scale - dragOffset.current.x)
-      const y = Math.round((e.clientY - rect.top) / scale - dragOffset.current.y)
-      updateLayer(dragging!, { x, y })
+      const layer = config?.layers.find(l => l.id === dragging)
+      if (!layer) return
+
+      if (draggingPivot) {
+        const clickX = (e.clientX - rect.left) / scale
+        const clickY = (e.clientY - rect.top) / scale
+        const px = Math.max(0, Math.min(1, (clickX - layer.x) / layer.width))
+        const py = Math.max(0, Math.min(1, (clickY - layer.y) / layer.height))
+        updateLayer(dragging!, { pivot: [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000] })
+      } else {
+        const x = Math.round((e.clientX - rect.left) / scale - dragOffset.current.x)
+        const y = Math.round((e.clientY - rect.top) / scale - dragOffset.current.y)
+        updateLayer(dragging!, { x, y })
+      }
     }
 
     function handleUp() {
       setDragging(null)
+      setDraggingPivot(false)
     }
 
     window.addEventListener('mousemove', handleMove)
@@ -221,7 +259,7 @@ export default function ScenesPage() {
       window.removeEventListener('mousemove', handleMove)
       window.removeEventListener('mouseup', handleUp)
     }
-  }, [dragging, config, updateLayer])
+  }, [dragging, draggingPivot, config, updateLayer])
 
   // Move layer z-order
   function moveLayerZ(id: string, dir: 1 | -1) {
@@ -401,7 +439,9 @@ export default function ScenesPage() {
     }
     // Crop: show cropped result
     if (croppedDataUrl) return croppedDataUrl
-    return `${assetBase}/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    // Asset hover preview (only when no tool is active)
+    const displayAsset = (activeTool === 'none' && hoveredAsset) || previewAsset
+    return `${assetBase}/${displayAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
   }
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -417,6 +457,17 @@ export default function ScenesPage() {
   const sortedLayers = [...config.layers].sort((a, b) => a.z - b.z)
   const selectedLayerData = config.layers.find(l => l.id === selectedLayer)
   const assetBase = `/scenes/${SCENE_SLUG}/assets`
+
+  // Find the layer that owns a given asset (direct match or head/mouth variant → head layer)
+  function getLayerForAsset(asset: string): Layer | undefined {
+    if (!config) return undefined
+    const direct = config.layers.find(l => l.asset === asset)
+    if (direct) return direct
+    const isHeadVariant = config.headVariants && Object.values(config.headVariants).includes(asset)
+    const isMouthVariant = config.mouthVariants && Object.values(config.mouthVariants).includes(asset)
+    if (isHeadVariant || isMouthVariant) return config.layers.find(l => l.role === 'head')
+    return undefined
+  }
   const showToolsPanel = mode === 'assets' && previewAsset
   const showCheckerboard = (bgHovered !== null || bgSelected !== null) && bgResults.some(r => r.imageBytes)
 
@@ -526,6 +577,8 @@ export default function ScenesPage() {
                                     transition-colors cursor-pointer
                                     ${isPreview ? 'border-blue-400/40' : 'border-white/[0.06] hover:border-white/[0.12]'}`}
                         onClick={() => setPreviewAsset(asset)}
+                        onMouseEnter={() => previewAsset && setHoveredAsset(asset)}
+                        onMouseLeave={() => setHoveredAsset(null)}
                       >
                         <img src={`${assetBase}/${asset}`} alt={asset} className="w-full h-full object-cover" />
                       </div>
@@ -570,7 +623,7 @@ export default function ScenesPage() {
                 {selectedLayerData.id}
                 <button
                   onClick={() => removeLayer(selectedLayerData.id)}
-                  className="text-red-400/50 hover:text-red-400/80 transition-colors"
+                  className="text-yellow-400/50 hover:text-red-400/80 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -596,6 +649,77 @@ export default function ScenesPage() {
                 >
                   <Plus className="w-3 h-3" />
                 </button>
+              </div>
+
+              {/* Pivot point */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-white/30 flex items-center gap-1">
+                    <Crosshair className="w-3 h-3" />
+                    Pivot
+                  </span>
+                  {selectedLayerData.pivot ? (
+                    <button
+                      onClick={() => updateLayer(selectedLayerData.id, { pivot: undefined })}
+                      className="text-[10px] text-yellow-400/50 hover:text-red-400/80 transition-colors"
+                    >
+                      Clear
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => updateLayer(selectedLayerData.id, { pivot: [0.5, 0.5] })}
+                      className="text-[10px] text-blue-300/50 hover:text-blue-300/80 transition-colors"
+                    >
+                      Set pivot
+                    </button>
+                  )}
+                </div>
+                {selectedLayerData.pivot ? (
+                  <div className="space-y-1.5">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-white/30 w-3">X</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="1"
+                          value={selectedLayerData.pivot[0]}
+                          onChange={e => {
+                            const v = Math.max(0, Math.min(1, parseFloat(e.target.value) || 0))
+                            updateLayer(selectedLayerData.id, { pivot: [v, selectedLayerData.pivot![1]] })
+                          }}
+                          className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-xs text-white/60
+                                     outline-none focus:border-white/20 w-full"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-white/30 w-3">Y</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="1"
+                          value={selectedLayerData.pivot[1]}
+                          onChange={e => {
+                            const v = Math.max(0, Math.min(1, parseFloat(e.target.value) || 0))
+                            updateLayer(selectedLayerData.id, { pivot: [selectedLayerData.pivot![0], v] })
+                          }}
+                          className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-xs text-white/60
+                                     outline-none focus:border-white/20 w-full"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[9px] text-white/15">Alt+click layer or drag the crosshair</p>
+                    {selectedLayerData.role === 'head' && (
+                      <p className="text-[9px] text-amber-400/40 flex items-center gap-1">
+                        Shared across all expressions & mouth shapes
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[9px] text-white/15">No pivot set — click "Set pivot" or Alt+click on layer</p>
+                )}
               </div>
             </div>
           )}
@@ -626,16 +750,71 @@ export default function ScenesPage() {
                     />
                   </ReactCrop>
                 ) : (
-                  <img
-                    src={getPreviewSrc()}
-                    alt={previewAsset}
-                    className="block"
-                    style={{ maxHeight: 'calc(100vh - 220px)' }}
-                  />
+                  <div className="relative">
+                    <img
+                      ref={previewImgRef}
+                      src={getPreviewSrc()}
+                      alt={previewAsset}
+                      className="block"
+                      style={{ maxHeight: 'calc(100vh - 220px)' }}
+                    />
+                    {/* Pivot overlay on asset preview */}
+                    {(() => {
+                      const layer = getLayerForAsset(activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset)
+                      if (!layer) return null
+                      const pivot = layer.pivot || [0.5, 0.5]
+                      return (
+                        <div
+                          className="absolute inset-0 cursor-crosshair"
+                          onClick={(e) => {
+                            const img = previewImgRef.current
+                            if (!img) return
+                            const rect = img.getBoundingClientRect()
+                            const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+                            const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
+                            updateLayer(layer.id, { pivot: [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000] })
+                          }}
+                        >
+                          <div
+                            className="absolute w-5 h-5 -ml-2.5 -mt-2.5 pointer-events-none"
+                            style={{ left: `${pivot[0] * 100}%`, top: `${pivot[1] * 100}%` }}
+                          >
+                            <svg viewBox="0 0 20 20" className="w-full h-full drop-shadow-[0_0_3px_rgba(0,0,0,0.9)]">
+                              <line x1="10" y1="1" x2="10" y2="19" stroke="#facc15" strokeWidth="0.8" opacity="0.6" />
+                              <line x1="1" y1="10" x2="19" y2="10" stroke="#facc15" strokeWidth="0.8" opacity="0.6" />
+                              <circle cx="10" cy="10" r="4" fill="none" stroke="#facc15" strokeWidth="1.5" />
+                              <circle cx="10" cy="10" r="1.2" fill="#facc15" />
+                            </svg>
+                          </div>
+                        </div>
+                      )
+                    })()}
+                  </div>
                 )}
               </div>
               <div className="text-center">
-                <div className="text-xs text-white/30">{previewAsset}</div>
+                <div className="text-xs text-white/30">
+                  {activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset}
+                </div>
+                {activeTool !== 'crop' && (() => {
+                  const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
+                  const layer = asset ? getLayerForAsset(asset) : undefined
+                  if (!layer) return null
+                  const pivot = layer.pivot || [0.5, 0.5]
+                  const isDefault = !layer.pivot
+                  return (
+                    <div className="text-[10px] text-white/20 mt-1 font-mono flex items-center justify-center gap-2">
+                      <Crosshair className="w-3 h-3 text-yellow-400/50" />
+                      <span className={isDefault ? 'text-white/10' : ''}>
+                        {pivot[0].toFixed(2)}, {pivot[1].toFixed(2)}
+                        {isDefault && ' (default)'}
+                      </span>
+                      {layer.role === 'head' && layer.asset !== asset && (
+                        <span className="text-amber-400/30">via {layer.id}</span>
+                      )}
+                    </div>
+                  )
+                })()}
                 {activeTool === 'crop' && crop?.width && crop?.height && (
                   <div className="text-[10px] text-white/20 mt-1 font-mono">
                     x:{Math.round(crop.x)} y:{Math.round(crop.y)} w:{Math.round(crop.width)} h:{Math.round(crop.height)}
@@ -711,6 +890,28 @@ export default function ScenesPage() {
                         <Move className="w-2.5 h-2.5" />
                         {layer.id}
                       </div>
+                    )}
+                    {/* Pivot point marker */}
+                    {layer.pivot && (
+                      isSelected ? (
+                        <div
+                          className="absolute w-5 h-5 -ml-2.5 -mt-2.5 cursor-grab active:cursor-grabbing z-50"
+                          style={{ left: `${layer.pivot[0] * 100}%`, top: `${layer.pivot[1] * 100}%` }}
+                          onMouseDown={(e) => handlePivotMouseDown(layer.id, e)}
+                        >
+                          <svg viewBox="0 0 20 20" className="w-full h-full drop-shadow-[0_0_3px_rgba(0,0,0,0.9)]">
+                            <line x1="10" y1="1" x2="10" y2="19" stroke="#facc15" strokeWidth="0.8" opacity="0.6" />
+                            <line x1="1" y1="10" x2="19" y2="10" stroke="#facc15" strokeWidth="0.8" opacity="0.6" />
+                            <circle cx="10" cy="10" r="4" fill="none" stroke="#facc15" strokeWidth="1.5" />
+                            <circle cx="10" cy="10" r="1.2" fill="#facc15" />
+                          </svg>
+                        </div>
+                      ) : (
+                        <div
+                          className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-yellow-400/40 pointer-events-none"
+                          style={{ left: `${layer.pivot[0] * 100}%`, top: `${layer.pivot[1] * 100}%` }}
+                        />
+                      )
                     )}
                   </div>
                 )

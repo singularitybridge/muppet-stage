@@ -11,6 +11,7 @@ export interface SceneLayer {
   visible: boolean
   locked: boolean
   role: string
+  pivot?: [number, number] // normalized [0-1, 0-1] within the layer
 }
 
 export interface SceneConfig {

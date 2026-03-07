@@ -27,7 +27,11 @@
       "z": 1,
       "visible": true,
       "locked": false,
-      "role": "character"
+      "role": "character",
+      "pivot": [
+        0.13,
+        0.134
+      ]
     },
     {
       "id": "legs",
@@ -39,7 +43,11 @@
       "z": 2,
       "visible": true,
       "locked": false,
-      "role": "character"
+      "role": "character",
+      "pivot": [
+        0.526,
+        0.046
+      ]
     },
     {
       "id": "body",
@@ -51,7 +59,11 @@
       "z": 3,
       "visible": true,
       "locked": false,
-      "role": "character"
+      "role": "character",
+      "pivot": [
+        0.496,
+        0.698
+      ]
     },
     {
       "id": "head",
@@ -63,7 +75,11 @@
       "z": 4,
       "visible": true,
       "locked": false,
-      "role": "head"
+      "role": "head",
+      "pivot": [
+        0.549,
+        0.871
+      ]
     }
   ],
   "headVariants": {
