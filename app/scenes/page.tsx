@@ -46,6 +46,7 @@ export default function ScenesPage() {
   const [mode, setMode] = useState<Mode>('compose')
   const [selectedLayer, setSelectedLayer] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [cacheBust, setCacheBust] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [previewAsset, setPreviewAsset] = useState<string | null>(null)
 
@@ -103,6 +104,24 @@ export default function ScenesPage() {
     setCrop(undefined)
     setCroppedDataUrl(null)
   }, [previewAsset])
+
+  // Escape key cancels active tool
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        if (activeTool !== 'none') {
+          setActiveTool('none')
+          setCrop(undefined)
+          setCroppedDataUrl(null)
+          setBgResults([])
+          setBgSelected(null)
+          setBgHovered(null)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeTool])
 
   // Save scene
   async function handleSave() {
@@ -301,6 +320,7 @@ export default function ScenesPage() {
     const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
     if (data.assets) setAssets(data.assets)
     if (asNew) setPreviewAsset(`${baseName}-nobg.png`)
+    setCacheBust(Date.now())
     setActiveTool('none')
     setBgResults([])
     setBgSelected(null)
@@ -309,6 +329,8 @@ export default function ScenesPage() {
 
   // ── Crop ────────────────────────────────────────────────────────────────────
 
+  const cropMetaRef = useRef<{ origW: number; origH: number; pixelX: number; pixelY: number; pixelW: number; pixelH: number } | null>(null)
+
   function applyCrop() {
     const img = cropImgRef.current
     if (!img || !crop || !crop.width || !crop.height) return
@@ -316,20 +338,16 @@ export default function ScenesPage() {
     const canvas = document.createElement('canvas')
     const scaleX = img.naturalWidth / img.width
     const scaleY = img.naturalHeight / img.height
-    canvas.width = crop.width * scaleX
-    canvas.height = crop.height * scaleY
+    const pixelX = crop.x * scaleX
+    const pixelY = crop.y * scaleY
+    const pixelW = crop.width * scaleX
+    const pixelH = crop.height * scaleY
+    canvas.width = pixelW
+    canvas.height = pixelH
     const ctx = canvas.getContext('2d')!
-    ctx.drawImage(
-      img,
-      crop.x * scaleX,
-      crop.y * scaleY,
-      crop.width * scaleX,
-      crop.height * scaleY,
-      0, 0,
-      canvas.width,
-      canvas.height,
-    )
+    ctx.drawImage(img, pixelX, pixelY, pixelW, pixelH, 0, 0, pixelW, pixelH)
     setCroppedDataUrl(canvas.toDataURL('image/png'))
+    cropMetaRef.current = { origW: img.naturalWidth, origH: img.naturalHeight, pixelX, pixelY, pixelW, pixelH }
   }
 
   async function saveCrop(asNew: boolean) {
@@ -344,12 +362,32 @@ export default function ScenesPage() {
       body: JSON.stringify({ filename, dataUrl: croppedDataUrl }),
     })
 
+    // Update layer dimensions to match crop (prevent stretching)
+    if (!asNew && config && cropMetaRef.current) {
+      const meta = cropMetaRef.current
+      const layer = config.layers.find(l => l.asset === previewAsset)
+      if (layer) {
+        const ratioX = meta.pixelX / meta.origW
+        const ratioY = meta.pixelY / meta.origH
+        const ratioW = meta.pixelW / meta.origW
+        const ratioH = meta.pixelH / meta.origH
+        updateLayer(layer.id, {
+          x: Math.round(layer.x + layer.width * ratioX),
+          y: Math.round(layer.y + layer.height * ratioY),
+          width: Math.round(layer.width * ratioW),
+          height: Math.round(layer.height * ratioH),
+        })
+      }
+    }
+
     const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
     if (data.assets) setAssets(data.assets)
     if (asNew) setPreviewAsset(`${baseName}-cropped.png`)
+    setCacheBust(Date.now())
     setActiveTool('none')
     setCrop(undefined)
     setCroppedDataUrl(null)
+    cropMetaRef.current = null
   }
 
   // ── Preview image source ───────────────────────────────────────────────────
@@ -363,7 +401,7 @@ export default function ScenesPage() {
     }
     // Crop: show cropped result
     if (croppedDataUrl) return croppedDataUrl
-    return `${assetBase}/${previewAsset}`
+    return `${assetBase}/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
   }
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -569,10 +607,8 @@ export default function ScenesPage() {
             /* ── Asset preview ── */
             <div className="flex flex-col items-center gap-4 w-full h-full justify-center">
               <div
-                className="relative rounded-lg overflow-hidden shadow-2xl bg-neutral-900 border border-white/[0.06] flex items-center justify-center"
+                className="relative rounded-lg shadow-2xl bg-neutral-900 border border-white/[0.06] flex items-center justify-center"
                 style={{
-                  maxWidth: '80%',
-                  maxHeight: 'calc(100vh - 180px)',
                   ...(showCheckerboard ? {
                     backgroundImage: 'repeating-conic-gradient(#333 0% 25%, #222 0% 50%)',
                     backgroundSize: '16px 16px',
@@ -583,20 +619,35 @@ export default function ScenesPage() {
                   <ReactCrop crop={crop} onChange={c => setCrop(c)}>
                     <img
                       ref={cropImgRef}
-                      src={`${assetBase}/${previewAsset}`}
+                      src={`${assetBase}/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`}
                       alt={previewAsset}
-                      className="block max-w-full max-h-[calc(100vh-200px)] object-contain"
+                      className="block"
+                      style={{ maxHeight: 'calc(100vh - 220px)' }}
                     />
                   </ReactCrop>
                 ) : (
                   <img
                     src={getPreviewSrc()}
                     alt={previewAsset}
-                    className="block max-w-full max-h-[calc(100vh-200px)] object-contain"
+                    className="block"
+                    style={{ maxHeight: 'calc(100vh - 220px)' }}
                   />
                 )}
               </div>
-              <span className="text-xs text-white/30">{previewAsset}</span>
+              <div className="text-center">
+                <div className="text-xs text-white/30">{previewAsset}</div>
+                {activeTool === 'crop' && crop?.width && crop?.height && (
+                  <div className="text-[10px] text-white/20 mt-1 font-mono">
+                    x:{Math.round(crop.x)} y:{Math.round(crop.y)} w:{Math.round(crop.width)} h:{Math.round(crop.height)}
+                    {cropImgRef.current && (
+                      <span className="text-white/15 ml-2">
+                        ({Math.round(crop.width * (cropImgRef.current.naturalWidth / cropImgRef.current.width))}
+                        x{Math.round(crop.height * (cropImgRef.current.naturalHeight / cropImgRef.current.height))}px)
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             /* ── Composition canvas ── */
@@ -795,6 +846,7 @@ export default function ScenesPage() {
                     setBgResults([])
                     setBgSelected(null)
                     setBgHovered(null)
+                    setCrop(undefined)
                     setCroppedDataUrl(null)
                   }}
                   className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium

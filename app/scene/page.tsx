@@ -158,6 +158,7 @@ export default function ScenePage() {
               type="text"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') { setPrompt(''); e.currentTarget.blur() } }}
               placeholder="Describe a situation... e.g. 'The cat is suspicious about the lamp'"
               disabled={loading}
               className="w-full bg-white/[0.04] border border-white/[0.08] rounded-lg py-3 pl-10 pr-4 text-sm text-white

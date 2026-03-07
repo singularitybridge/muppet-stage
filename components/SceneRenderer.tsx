@@ -14,7 +14,7 @@ export default function SceneRenderer({ config, state, assetBase }: SceneRendere
   // Resolve which head image to show: mouth shape > emotion > default
   const headAsset = state.mouthShape && config.mouthVariants[state.mouthShape]
     ? config.mouthVariants[state.mouthShape]
-    : config.headVariants[state.emotion] || config.headVariants['neutral'] || 'cat-head.jpeg'
+    : config.headVariants[state.emotion] || config.headVariants['neutral'] || 'cat-head.png'
 
   // Resolve background
   const bgAsset = state.bgVariant && config.bgVariants?.[state.bgVariant]
