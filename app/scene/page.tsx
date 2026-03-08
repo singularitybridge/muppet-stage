@@ -9,65 +9,141 @@ import { ArrowLeft, Clapperboard, Loader2, Play, RotateCcw, Sparkles, Layers } f
 const SCENE_SLUG = 'cat-stage'
 
 const DEFAULT_SCRIPT: SceneAction[] = [
-  // Opening — cat glances around
-  { type: 'wait', ms: 400 },
+  // Start background music
+  { type: 'bgMusic', src: '/bg-music-jazz.mp3', volume: 0.12 },
+
+  // ── ACT 1: The Setup ──
+  { type: 'wait', ms: 500 },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'right' },
-  { type: 'wait', ms: 600 },
+  { type: 'wait', ms: 400 },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
-  { type: 'wait', ms: 300 },
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'smug' },
-  { type: 'say', text: "[slow] Yo. Another day in the city. Let me tell you something." },
+  { type: 'wait', ms: 300 },
+  { type: 'say', text: "[slow] So. You wanna hear about last night?" },
+  { type: 'wait', ms: 300 },
+
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'neutral' },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'down' },
+  { type: 'wait', ms: 400 },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
+  { type: 'say', text: "Three AM. Dead quiet. I'm minding my own business." },
   { type: 'wait', ms: 200 },
 
-  // Walk right, look at the lamp
-  { type: 'moveTo', x: 80, ms: 1000 },
+  // Casual stroll right
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'content' },
+  { type: 'moveTo', x: 60, ms: 1000 },
+  { type: 'wait', ms: 300 },
+
+  // ── ACT 2: The Discovery ──
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'right' },
+  { type: 'wait', ms: 500 },
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'surprised' },
+  { type: 'wait', ms: 300 },
+  { type: 'say', text: "[surprised] And then I hear it. A tiny sound. Like little feet on the floor." },
+  { type: 'wait', ms: 200 },
+
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'down' },
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'neutral' },
   { type: 'wait', ms: 400 },
+  { type: 'say', text: "[whispers] I freeze. My ears go up. My eyes lock on." },
+  { type: 'wait', ms: 300 },
+
+  // Creep left toward the "mouse"
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'angry' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
-  { type: 'say', text: "See that lamp? Someone left it on. Again. [sighs] Every. Single. Day." },
+  { type: 'moveTo', x: -80, ms: 1500 },
   { type: 'wait', ms: 200 },
 
-  // Bored, walk away
-  { type: 'setState', target: 'cat.head', group: 'expression', value: 'bored' },
+  // ── ACT 3: The Confrontation ──
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'surprised' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'down' },
-  { type: 'moveTo', x: -60, ms: 1200 },
-  { type: 'wait', ms: 300 },
-
-  // Look up at the view
-  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'up' },
-  { type: 'setState', target: 'cat.head', group: 'expression', value: 'neutral' },
-  { type: 'wait', ms: 700 },
-  { type: 'setState', target: 'cat.head', group: 'expression', value: 'surprised' },
-  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
-  { type: 'say', text: "[surprised] Wait — you ever actually look at the view from up here?" },
+  { type: 'wait', ms: 400 },
+  { type: 'say', text: "[excited] There it is! A mouse! Right there! Just staring at me!" },
   { type: 'wait', ms: 200 },
 
-  // Happy, content moment
-  { type: 'setState', target: 'cat.head', group: 'expression', value: 'happy' },
-  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'up' },
-  { type: 'say', text: "Not bad, right? [laughs] Almost makes you forget about the lamp situation." },
-  { type: 'wait', ms: 300 },
-
-  // Dramatic lights off
-  { type: 'setState', target: 'cat.head', group: 'expression', value: 'content' },
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'angry' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
-  { type: 'setState', target: 'background', group: 'scene', value: 'lights-off' },
-  { type: 'wait', ms: 600 },
-  { type: 'setState', target: 'cat.head', group: 'expression', value: 'surprised' },
-  { type: 'say', text: "[excited] Whoa! Who turned off the lights?!" },
+  { type: 'say', text: "So I give it the look. You know the look." },
   { type: 'wait', ms: 400 },
 
-  // Lights back on, smug exit
-  { type: 'setState', target: 'background', group: 'scene', value: 'default' },
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'smug' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'right' },
+  { type: 'wait', ms: 300 },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
+  { type: 'say', text: "[slow] The look that says... you picked the wrong apartment, buddy." },
+  { type: 'wait', ms: 300 },
+
+  // ── ACT 4: The Chase ──
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'happy' },
+  { type: 'moveTo', x: 120, ms: 800 },
+  { type: 'wait', ms: 200 },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'right' },
+  { type: 'say', text: "[excited] And I POUNCE!" },
+  { type: 'wait', ms: 200 },
+
+  { type: 'moveTo', x: -100, ms: 700 },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
+  { type: 'wait', ms: 200 },
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'surprised' },
+  { type: 'say', text: "It dodges left! I skid across the floor!" },
+  { type: 'wait', ms: 200 },
+
+  { type: 'moveTo', x: 80, ms: 600 },
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'angry' },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'down' },
+  { type: 'wait', ms: 300 },
+
+  // Dramatic pause — lights off
+  { type: 'setState', target: 'background', group: 'scene', value: 'lights-off' },
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'surprised' },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'up' },
+  { type: 'wait', ms: 600 },
+  { type: 'say', text: "[surprised] Then — the lights go out! Total darkness!" },
+  { type: 'wait', ms: 500 },
+
+  // ── ACT 5: The Twist ──
+  { type: 'setState', target: 'background', group: 'scene', value: 'default' },
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'bored' },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
+  { type: 'wait', ms: 400 },
+  { type: 'moveTo', x: 0, ms: 1000 },
+  { type: 'wait', ms: 300 },
+
+  { type: 'say', text: "[sighs] And when the lights come back on? The mouse is gone." },
+  { type: 'wait', ms: 400 },
+
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'down' },
+  { type: 'wait', ms: 500 },
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'content' },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
+  { type: 'wait', ms: 300 },
+  { type: 'say', text: "Just vanished. Like it was never there." },
+  { type: 'wait', ms: 500 },
+
+  // ── ACT 6: The Punchline ──
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'smug' },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'right' },
+  { type: 'wait', ms: 300 },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
+  { type: 'say', text: "But here's the thing." },
+  { type: 'wait', ms: 400 },
+
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'happy' },
+  { type: 'say', text: "[laughs] Turns out it wasn't a mouse. It was a dust bunny." },
+  { type: 'wait', ms: 300 },
+
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'smug' },
+  { type: 'setState', target: 'cat.head', group: 'gaze', value: 'up' },
   { type: 'wait', ms: 400 },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
-  { type: 'moveTo', x: 0, ms: 800 },
-  { type: 'wait', ms: 400 },
-  { type: 'setState', target: 'cat.head', group: 'expression', value: 'neutral' },
+  { type: 'say', text: "[slow] But I still caught it. Because I'm a professional." },
+  { type: 'wait', ms: 500 },
+
+  { type: 'setState', target: 'cat.head', group: 'expression', value: 'content' },
   { type: 'wait', ms: 800 },
+
+  // Fade out music
+  { type: 'stopMusic', fadeMs: 2000 },
 ]
 
 const EXAMPLES = [

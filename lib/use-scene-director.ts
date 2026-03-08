@@ -8,6 +8,8 @@ export type SceneAction =
   | { type: 'say'; text: string }
   | { type: 'wait'; ms: number }
   | { type: 'setState'; target: string; group: string; value: string }
+  | { type: 'bgMusic'; src: string; volume?: number }
+  | { type: 'stopMusic'; fadeMs?: number }
   // Legacy aliases — kept for backward compat with existing scripts
   | { type: 'emotion'; value: string }
   | { type: 'background'; value: string }
@@ -33,6 +35,7 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
   const [state, setState] = useState<ScenePuppetState>(INITIAL)
   const ref = useRef<ScenePuppetState>(INITIAL)
   const dead = useRef(false)
+  const bgAudio = useRef<HTMLAudioElement | null>(null)
 
   const set = useCallback((up: (s: ScenePuppetState) => ScenePuppetState) => {
     setState(prev => { const next = up(prev); ref.current = next; return next })
@@ -170,6 +173,38 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
           break
         }
 
+        case 'bgMusic': {
+          // Stop any existing bg music
+          if (bgAudio.current) {
+            bgAudio.current.pause()
+            bgAudio.current = null
+          }
+          const music = new Audio(action.src)
+          music.loop = true
+          music.volume = action.volume ?? 0.15
+          music.play().catch(console.warn)
+          bgAudio.current = music
+          break
+        }
+
+        case 'stopMusic': {
+          const audio = bgAudio.current
+          if (audio) {
+            const fadeMs = action.fadeMs ?? 1000
+            const steps = 20
+            const stepMs = fadeMs / steps
+            const volStep = audio.volume / steps
+            for (let i = 0; i < steps; i++) {
+              await sleep(stepMs)
+              if (dead.current) break
+              audio.volume = Math.max(0, audio.volume - volStep)
+            }
+            audio.pause()
+            bgAudio.current = null
+          }
+          break
+        }
+
         case 'wait':
           await sleep(action.ms)
           break
@@ -187,6 +222,11 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
     return () => {
       active = false
       dead.current = true
+      // Clean up bg music on unmount
+      if (bgAudio.current) {
+        bgAudio.current.pause()
+        bgAudio.current = null
+      }
     }
   }, [script, tween, set, enabled])
 
