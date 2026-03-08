@@ -112,13 +112,13 @@ export interface ScenePuppetState {
 
 // Rhubarb phonemes → mouth variant keys
 export const PHONEME_TO_MOUTH: Record<string, string> = {
-  A: '',
-  B: 'D',
-  C: 'D',
-  D: 'E',
-  E: 'D',
-  F: 'D',
-  G: 'E',
-  H: 'H',
-  X: '',
+  A: 'A',   // wide open "ah" → ahh mouth
+  B: 'B',   // lips together (m, b, p) → mmm mouth
+  C: 'D',   // relaxed open → D (small open)
+  D: 'E',   // tongue up (d, n, t, l) → E (wide grin)
+  E: 'D',   // ee sound → D
+  F: 'F',   // teeth on lip (f, v) → fff mouth
+  G: 'E',   // back of throat (k, g) → E
+  H: 'H',   // rounded (w, oo) → H
+  X: '',    // silence → closed
 }

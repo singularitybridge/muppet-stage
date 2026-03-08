@@ -15,15 +15,15 @@ interface HeadState {
 
 /** Rhubarb phonemes → mouth state keys */
 const PHONEME_TO_MOUTH: Record<string, string> = {
-  A: '',
-  B: 'D',
-  C: 'D',
-  D: 'E',
-  E: 'D',
-  F: 'D',
-  G: 'E',
-  H: 'H',
-  X: '',
+  A: 'A',   // wide open "ah" → ahh mouth
+  B: 'B',   // lips together (m, b, p) → mmm mouth
+  C: 'D',   // relaxed open → D (small open)
+  D: 'E',   // tongue up (d, n, t, l) → E (wide grin)
+  E: 'D',   // ee sound → D
+  F: 'F',   // teeth on lip (f, v) → fff mouth
+  G: 'E',   // back of throat (k, g) → E
+  H: 'H',   // rounded (w, oo) → H
+  X: '',    // silence → closed
 }
 
 export function createHeadBehavior(): ActorBehavior {
@@ -47,12 +47,12 @@ export function createHeadBehavior(): ActorBehavior {
 
       // ──── HEAD (additive to parent rig — overlapping action) ────
       const headRotIdle = organic(t, 0.12, 20) * -1.5  // counter-sway
-      const headRotTalk = organic(t, 1.4, 10) * 2.8
+      const headRotTalk = organic(t, 0.8, 10) * 1.3
       const headRotWalk = -2 * Math.sin(walkCycle + 0.3)
       const headRot = headRotIdle * idle + headRotTalk * talk + headRotWalk * walk
 
       const headTyIdle = organic(t, 0.15, 22) * -0.5
-      const headTyTalk = organic(t, 1.6, 12) * -3.5
+      const headTyTalk = organic(t, 0.9, 12) * -1.8
       const headTyWalk = -2 * Math.abs(Math.sin(walkCycle + 0.15))
       const headTy = headTyIdle * idle + headTyTalk * talk + headTyWalk * walk
 
@@ -102,7 +102,7 @@ export function createHeadBehavior(): ActorBehavior {
         },
         {
           group: 'mouth',
-          options: ['closed', 'D', 'E', 'H'],
+          options: ['closed', 'A', 'B', 'D', 'E', 'F', 'H'],
         },
       ]
     },

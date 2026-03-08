@@ -80,6 +80,16 @@
     },
     "mouth": {
       "closed": {},
+      "A": {
+        "face": {
+          "asset": "head-mouth-A.png"
+        }
+      },
+      "B": {
+        "face": {
+          "asset": "head-mouth-B.png"
+        }
+      },
       "D": {
         "face": {
           "asset": "head-mouth-D.png"
@@ -88,6 +98,11 @@
       "E": {
         "face": {
           "asset": "head-mouth-E.png"
+        }
+      },
+      "F": {
+        "face": {
+          "asset": "head-mouth-F.png"
         }
       },
       "H": {

@@ -16,7 +16,7 @@ const DEFAULT_SCRIPT: SceneAction[] = [
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
   { type: 'wait', ms: 300 },
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'smug' },
-  { type: 'say', text: "Yo. Another day in the city. Let me tell you something." },
+  { type: 'say', text: "[slow] Yo. Another day in the city. Let me tell you something." },
   { type: 'wait', ms: 200 },
 
   // Walk right, look at the lamp
@@ -25,7 +25,7 @@ const DEFAULT_SCRIPT: SceneAction[] = [
   { type: 'wait', ms: 400 },
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'angry' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
-  { type: 'say', text: "See that lamp? Someone left it on. Again. Every. Single. Day." },
+  { type: 'say', text: "See that lamp? Someone left it on. Again. [sighs] Every. Single. Day." },
   { type: 'wait', ms: 200 },
 
   // Bored, walk away
@@ -40,13 +40,13 @@ const DEFAULT_SCRIPT: SceneAction[] = [
   { type: 'wait', ms: 700 },
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'surprised' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
-  { type: 'say', text: "Wait — you ever actually look at the view from up here?" },
+  { type: 'say', text: "[surprised] Wait — you ever actually look at the view from up here?" },
   { type: 'wait', ms: 200 },
 
   // Happy, content moment
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'happy' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'up' },
-  { type: 'say', text: "Not bad, right? Almost makes you forget about the lamp situation." },
+  { type: 'say', text: "Not bad, right? [laughs] Almost makes you forget about the lamp situation." },
   { type: 'wait', ms: 300 },
 
   // Dramatic lights off
@@ -55,7 +55,7 @@ const DEFAULT_SCRIPT: SceneAction[] = [
   { type: 'setState', target: 'background', group: 'scene', value: 'lights-off' },
   { type: 'wait', ms: 600 },
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'surprised' },
-  { type: 'say', text: "Whoa. Who turned off the lights?!" },
+  { type: 'say', text: "[excited] Whoa! Who turned off the lights?!" },
   { type: 'wait', ms: 400 },
 
   // Lights back on, smug exit

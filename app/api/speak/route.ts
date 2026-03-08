@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { writeFile, readFile, unlink } from 'fs/promises'
+import { writeFile, unlink } from 'fs/promises'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
@@ -41,8 +41,8 @@ export async function POST(req: NextRequest) {
         },
         body: JSON.stringify({
           text,
-          model_id: 'eleven_turbo_v2',
-          voice_settings: { stability: 0.55, similarity_boost: 0.78, style: 0.35, use_speaker_boost: true },
+          model_id: 'eleven_v3',
+          voice_settings: { stability: 0.35, similarity_boost: 0.75, style: 0.45, speed: 1.0, use_speaker_boost: true },
         }),
       }
     )

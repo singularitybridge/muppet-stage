@@ -130,9 +130,10 @@ export default function ScenesPage() {
   const [assetSearch, setAssetSearch] = useState('')
 
   // Dialog state (replaces window.prompt / window.confirm)
-  const [dialogMode, setDialogMode] = useState<'rename' | 'duplicate' | 'delete' | null>(null)
+  const [dialogMode, setDialogMode] = useState<'rename' | 'duplicate' | 'delete' | 'save-as-new' | null>(null)
   const [dialogAsset, setDialogAsset] = useState<string>('')
   const [dialogInput, setDialogInput] = useState('')
+  const [pendingSaveData, setPendingSaveData] = useState<string | null>(null) // base64 dataUrl for save-as-new
 
   // Load scene
   useEffect(() => {
@@ -293,6 +294,20 @@ export default function ScenesPage() {
     setDialogMode('rename')
   }
 
+  function openSaveAsNewDialog(dataUrl: string, suffix: string) {
+    if (!previewAsset) return
+    // Extract just the basename, apply suffix
+    const fullBasename = previewAsset.includes('/')
+      ? previewAsset.substring(previewAsset.lastIndexOf('/') + 1)
+      : previewAsset
+    const baseName = fullBasename.replace(/\.[^.]+$/, '')
+    const defaultName = `${baseName}-${suffix}.png`
+    setDialogAsset(previewAsset) // original path (for directory extraction)
+    setDialogInput(defaultName)
+    setPendingSaveData(dataUrl)
+    setDialogMode('save-as-new')
+  }
+
   async function handleDialogConfirm() {
     const mode = dialogMode
     const asset = dialogAsset
@@ -335,6 +350,22 @@ export default function ScenesPage() {
       if (data.assets) setAssets(data.assets)
       setPreviewAsset(result.filename)
       setCacheBust(Date.now())
+    } else if (mode === 'save-as-new') {
+      if (!input || !pendingSaveData) return
+      // input is just the filename; build the full path in the same directory as the original asset
+      const dir = asset.includes('/') ? asset.substring(0, asset.lastIndexOf('/')) : ''
+      const savePath = dir ? `${dir}/${input}` : input
+      await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: savePath, dataUrl: pendingSaveData }),
+      })
+      const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+      if (data.assets) setAssets(data.assets)
+      setPreviewAsset(savePath)
+      setCacheBust(Date.now())
+      setPendingSaveData(null)
+      setActiveTool('none')
     }
   }
 
@@ -487,23 +518,25 @@ export default function ScenesPage() {
     if (bgSelected === null || !previewAsset) return
     const result = bgResults[bgSelected]
     if (!result?.imageBytes) return
+    const dataUrl = `data:image/png;base64,${result.imageBytes}`
 
-    const baseName = previewAsset.replace(/\.[^.]+$/, '')
-    const filename = asNew ? `${baseName}-nobg.png` : previewAsset
+    if (asNew) {
+      openSaveAsNewDialog(dataUrl, 'nobg')
+      return
+    }
 
-    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+    const res = await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        filename,
-        dataUrl: `data:image/png;base64,${result.imageBytes}`,
-      }),
+      body: JSON.stringify({ filename: previewAsset, dataUrl }),
     })
+    if (!res.ok) {
+      console.error('[saveBgResult] save failed:', await res.text())
+      return
+    }
 
-    // Refresh assets list
     const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
     if (data.assets) setAssets(data.assets)
-    if (asNew) setPreviewAsset(`${baseName}-nobg.png`)
     setCacheBust(Date.now())
     setActiveTool('none')
     setBgResults([])
@@ -547,19 +580,21 @@ export default function ScenesPage() {
     if (aiEditSelected === null || !previewAsset) return
     const result = aiEditResults[aiEditSelected]
     if (!result?.imageBytes) return
+    const dataUrl = `data:image/png;base64,${result.imageBytes}`
 
-    const baseName = previewAsset.replace(/\.[^.]+$/, '')
-    const filename = asNew ? `${baseName}-edited.png` : previewAsset
+    if (asNew) {
+      openSaveAsNewDialog(dataUrl, 'edited')
+      return
+    }
 
     await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename, dataUrl: `data:image/png;base64,${result.imageBytes}` }),
+      body: JSON.stringify({ filename: previewAsset, dataUrl }),
     })
 
     const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
     if (data.assets) setAssets(data.assets)
-    if (asNew) setPreviewAsset(`${baseName}-edited.png`)
     setCacheBust(Date.now())
     setActiveTool('none')
     setAiEditResults([])
@@ -647,18 +682,20 @@ export default function ScenesPage() {
 
   async function saveMagicWand(asNew: boolean) {
     if (!mwResult || !previewAsset) return
-    const baseName = previewAsset.replace(/\.[^.]+$/, '')
-    const filename = asNew ? `${baseName}-wand.png` : previewAsset
+
+    if (asNew) {
+      openSaveAsNewDialog(mwResult, 'wand')
+      return
+    }
 
     await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename, dataUrl: mwResult }),
+      body: JSON.stringify({ filename: previewAsset, dataUrl: mwResult }),
     })
 
     const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
     if (data.assets) setAssets(data.assets)
-    if (asNew) setPreviewAsset(`${baseName}-wand.png`)
     setCacheBust(Date.now())
     setMwResult(null)
     setActiveTool('none')
@@ -693,18 +730,20 @@ export default function ScenesPage() {
   async function saveRotate(asNew: boolean) {
     const dataUrl = await applyRotate()
     if (!dataUrl || !previewAsset) return
-    const baseName = previewAsset.replace(/\.[^.]+$/, '')
-    const filename = asNew ? `${baseName}-rotated.png` : previewAsset
+
+    if (asNew) {
+      openSaveAsNewDialog(dataUrl, 'rotated')
+      return
+    }
 
     await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename, dataUrl }),
+      body: JSON.stringify({ filename: previewAsset, dataUrl }),
     })
 
     const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
     if (data.assets) setAssets(data.assets)
-    if (asNew) setPreviewAsset(`${baseName}-rotated.png`)
     setCacheBust(Date.now())
     setRotateAngle(0)
     setActiveTool('none')
@@ -758,18 +797,20 @@ export default function ScenesPage() {
 
   async function saveColorFill(asNew: boolean) {
     if (!cfResult || !previewAsset) return
-    const baseName = previewAsset.replace(/\.[^.]+$/, '')
-    const filename = asNew ? `${baseName}-filled.png` : previewAsset
+
+    if (asNew) {
+      openSaveAsNewDialog(cfResult, 'filled')
+      return
+    }
 
     await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename, dataUrl: cfResult }),
+      body: JSON.stringify({ filename: previewAsset, dataUrl: cfResult }),
     })
 
     const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
     if (data.assets) setAssets(data.assets)
-    if (asNew) setPreviewAsset(`${baseName}-filled.png`)
     setCacheBust(Date.now())
     setCfColor(null)
     setCfResult(null)
@@ -802,17 +843,19 @@ export default function ScenesPage() {
   async function saveCrop(asNew: boolean) {
     if (!croppedDataUrl || !previewAsset) return
 
-    const baseName = previewAsset.replace(/\.[^.]+$/, '')
-    const filename = asNew ? `${baseName}-cropped.png` : previewAsset
+    if (asNew) {
+      openSaveAsNewDialog(croppedDataUrl, 'cropped')
+      return
+    }
 
     await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename, dataUrl: croppedDataUrl }),
+      body: JSON.stringify({ filename: previewAsset, dataUrl: croppedDataUrl }),
     })
 
     // Update part dimensions to match crop (prevent stretching)
-    if (!asNew && config && cropMetaRef.current) {
+    if (config && cropMetaRef.current) {
       const meta = cropMetaRef.current
       const match = getPartForAsset(previewAsset)
       if (match) {
@@ -831,7 +874,6 @@ export default function ScenesPage() {
 
     const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
     if (data.assets) setAssets(data.assets)
-    if (asNew) setPreviewAsset(`${baseName}-cropped.png`)
     setCacheBust(Date.now())
     setActiveTool('none')
     setCrop(undefined)
@@ -1051,7 +1093,7 @@ export default function ScenesPage() {
                         onMouseEnter={() => previewAsset && setHoveredAsset(asset)}
                         onMouseLeave={() => setHoveredAsset(null)}
                       >
-                        <img src={`${assetBase}/${asset}`} alt={asset} className="w-full h-full object-contain p-1" />
+                        <img src={`${assetBase}/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`} alt={asset} className="w-full h-full object-contain p-1" />
                       </div>
                       <div className="mt-1 text-[10px] text-white/60 truncate px-0.5">{assetDisplayName(asset)}</div>
                       {inScene && (
@@ -1257,7 +1299,7 @@ export default function ScenesPage() {
                     />
                   </ReactCrop>
                 ) : (
-                  <div className="relative" ref={previewContainerRef}>
+                  <div className="relative" ref={previewContainerRef} style={{ backgroundColor: '#1a1a1a' }}>
                     <img
                       ref={previewImgRef}
                       src={getPreviewSrc()}
@@ -1587,7 +1629,7 @@ export default function ScenesPage() {
                                     backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
                                     backgroundSize: '8px 8px',
                                   }} />
-                                  <img src={`${assetBase}/${asset}`} alt={stateName} className="relative w-full h-full object-contain" />
+                                  <img src={`${assetBase}/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`} alt={stateName} className="relative w-full h-full object-contain" />
                                 </div>
                               ) : (
                                 <span className="text-[10px] text-white/50">{stateName}</span>
@@ -2259,11 +2301,15 @@ export default function ScenesPage() {
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle>{dialogMode === 'rename' ? 'Rename asset' : 'Duplicate asset'}</DialogTitle>
+              <DialogTitle>
+                {dialogMode === 'rename' ? 'Rename asset' : dialogMode === 'save-as-new' ? 'Save as new asset' : 'Duplicate asset'}
+              </DialogTitle>
               <DialogDescription>
                 {dialogMode === 'rename'
                   ? 'Enter a new filename for the asset.'
-                  : 'Enter a filename for the copy.'}
+                  : dialogMode === 'save-as-new'
+                    ? 'Enter a filename for the new asset.'
+                    : 'Enter a filename for the copy.'}
               </DialogDescription>
             </DialogHeader>
             <Input
@@ -2273,9 +2319,9 @@ export default function ScenesPage() {
               autoFocus
             />
             <DialogFooter>
-              <Button variant="outline" onClick={() => setDialogMode(null)}>Cancel</Button>
+              <Button variant="outline" onClick={() => { setDialogMode(null); setPendingSaveData(null) }}>Cancel</Button>
               <Button onClick={handleDialogConfirm}>
-                {dialogMode === 'rename' ? 'Rename' : 'Duplicate'}
+                {dialogMode === 'rename' ? 'Rename' : dialogMode === 'save-as-new' ? 'Save' : 'Duplicate'}
               </Button>
             </DialogFooter>
           </>
