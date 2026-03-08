@@ -84,10 +84,62 @@
     {
       "id": "cat-head-edited",
       "asset": "cat-head-edited.png",
-      "x": 150,
+      "x": 148,
       "y": 144,
       "width": 113,
       "height": 94,
+      "z": 8,
+      "visible": true,
+      "locked": false,
+      "role": "prop",
+      "pivot": [
+        0.54,
+        0.902
+      ]
+    },
+    {
+      "id": "head-pupils",
+      "asset": "head-pupils.png",
+      "x": 193,
+      "y": 190,
+      "width": 27,
+      "height": 11,
+      "z": 7,
+      "visible": true,
+      "locked": false,
+      "role": "prop"
+    },
+    {
+      "id": "eye-brow-left",
+      "asset": "eye-brow-left.png",
+      "x": 184,
+      "y": 184,
+      "width": 12,
+      "height": 10,
+      "z": 9,
+      "visible": true,
+      "locked": false,
+      "role": "prop"
+    },
+    {
+      "id": "eye-brow-right",
+      "asset": "eye-brow-right.png",
+      "x": 212,
+      "y": 183,
+      "width": 11,
+      "height": 7,
+      "z": 10,
+      "visible": true,
+      "locked": false,
+      "role": "prop"
+    },
+    {
+      "id": "eyes-fill",
+      "asset": "eyes-fill.png",
+      "x": 185,
+      "y": 186,
+      "width": 36,
+      "height": 20,
       "z": 6,
       "visible": true,
       "locked": false,

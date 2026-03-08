@@ -5,7 +5,7 @@ import ReactCrop, { type Crop } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import {
   ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
-  Lock, Minus, Move, Pencil, Plus, RotateCcw, RotateCw, Save, Scissors, Sparkles, Trash2, Unlock, Wand2, X,
+  Lock, Minus, Move, Paintbrush, Pencil, Pipette, Plus, RotateCcw, RotateCw, Save, Scissors, Search, Sparkles, Trash2, Unlock, Wand2, X,
 } from 'lucide-react'
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
 import { imageToDataUrl } from '@/lib/region-clear'
@@ -43,7 +43,7 @@ interface SceneConfig {
 }
 
 type Mode = 'assets' | 'compose'
-type Tool = 'none' | 'bg-removal' | 'crop' | 'ai-edit' | 'magic-wand' | 'rotate'
+type Tool = 'none' | 'bg-removal' | 'crop' | 'ai-edit' | 'magic-wand' | 'rotate' | 'color-fill'
 
 interface AiEditResult {
   model: string
@@ -120,6 +120,10 @@ export default function ScenesPage() {
   // Rotate state
   const [rotateAngle, setRotateAngle] = useState(0)
 
+  // Color fill state
+  const [cfColor, setCfColor] = useState<string | null>(null)
+  const [cfResult, setCfResult] = useState<string | null>(null)
+
   // Crop state
   const [crop, setCrop] = useState<Crop>()
   const [croppedDataUrl, setCroppedDataUrl] = useState<string | null>(null)
@@ -134,6 +138,7 @@ export default function ScenesPage() {
 
   // Asset hover preview
   const [hoveredAsset, setHoveredAsset] = useState<string | null>(null)
+  const [assetSearch, setAssetSearch] = useState('')
 
   // Dialog state (replaces window.prompt / window.confirm)
   const [dialogMode, setDialogMode] = useState<'rename' | 'duplicate' | 'delete' | null>(null)
@@ -723,6 +728,72 @@ export default function ScenesPage() {
     setActiveTool('none')
   }
 
+  // ── Color Fill (sample + fill preserving alpha) ──────────────────────────
+
+  async function cfSampleAndFill(clickX: number, clickY: number) {
+    const src = cfResult || (() => {
+      if (!previewAsset) return ''
+      return `/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    })()
+    if (!src) return
+
+    const imgDataUrl = src.startsWith('data:') ? src : await imageToDataUrl(src)
+    const img = new window.Image()
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve()
+      img.onerror = reject
+      img.src = imgDataUrl
+    })
+
+    const canvas = document.createElement('canvas')
+    canvas.width = img.width
+    canvas.height = img.height
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(img, 0, 0)
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const { data, width, height } = imgData
+
+    const cx = Math.max(0, Math.min(width - 1, clickX))
+    const cy = Math.max(0, Math.min(height - 1, clickY))
+    const idx = (cy * width + cx) * 4
+    const sR = data[idx], sG = data[idx + 1], sB = data[idx + 2]
+
+    // Fill all non-transparent pixels with the sampled color, preserving alpha
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 0) {
+        data[i] = sR
+        data[i + 1] = sG
+        data[i + 2] = sB
+        // alpha stays as-is
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0)
+    const hex = `#${sR.toString(16).padStart(2, '0')}${sG.toString(16).padStart(2, '0')}${sB.toString(16).padStart(2, '0')}`
+    setCfColor(hex)
+    setCfResult(canvas.toDataURL('image/png'))
+  }
+
+  async function saveColorFill(asNew: boolean) {
+    if (!cfResult || !previewAsset) return
+    const baseName = previewAsset.replace(/\.[^.]+$/, '')
+    const filename = asNew ? `${baseName}-filled.png` : previewAsset
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, dataUrl: cfResult }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    if (asNew) setPreviewAsset(`${baseName}-filled.png`)
+    setCacheBust(Date.now())
+    setCfColor(null)
+    setCfResult(null)
+    setActiveTool('none')
+  }
+
   // ── Crop ────────────────────────────────────────────────────────────────────
 
   const cropMetaRef = useRef<{ origW: number; origH: number; pixelX: number; pixelY: number; pixelW: number; pixelH: number } | null>(null)
@@ -802,6 +873,8 @@ export default function ScenesPage() {
     }
     // Magic Wand: show result
     if (mwResult) return mwResult
+    // Color fill: show result
+    if (cfResult) return cfResult
     // Crop: show cropped result
     if (croppedDataUrl) return croppedDataUrl
     // Asset hover preview (only when no tool is active)
@@ -834,7 +907,7 @@ export default function ScenesPage() {
     return undefined
   }
   const showToolsPanel = mode === 'assets' && previewAsset
-  const showCheckerboard = ((bgHovered !== null || bgSelected !== null) && bgResults.some(r => r.imageBytes)) || mwResult !== null
+  const showCheckerboard = ((bgHovered !== null || bgSelected !== null) && bgResults.some(r => r.imageBytes)) || mwResult !== null || cfResult !== null
 
   return (
     <div className="h-screen bg-stage-bg flex flex-col overflow-hidden">
@@ -931,8 +1004,30 @@ export default function ScenesPage() {
               </div>
             ) : (
               /* ── Assets grid ── */
+              <div className="flex flex-col">
+                {/* Search */}
+                <div className="p-2 pb-0">
+                  <div className="relative">
+                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-white/30 pointer-events-none" />
+                    <input
+                      value={assetSearch}
+                      onChange={e => setAssetSearch(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Escape') { setAssetSearch(''); (e.target as HTMLInputElement).blur() } }}
+                      placeholder="Search assets…"
+                      className="w-full rounded-md border border-white/[0.08] bg-white/[0.03] pl-7 pr-7 py-1.5 text-[11px] text-white/70 placeholder:text-white/25 outline-none focus:border-white/15"
+                    />
+                    {assetSearch && (
+                      <button
+                        onClick={() => setAssetSearch('')}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-white/25 hover:text-white/50"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
               <div className="p-2 grid grid-cols-2 gap-2">
-                {assets.map(asset => {
+                {assets.filter(a => !assetSearch || a.toLowerCase().includes(assetSearch.toLowerCase())).map(asset => {
                   const inScene = config.layers.some(l => l.asset === asset)
                   const isPreview = previewAsset === asset
                   return (
@@ -947,7 +1042,7 @@ export default function ScenesPage() {
                       >
                         <img src={`${assetBase}/${asset}`} alt={asset} className="w-full h-full object-contain p-1" />
                       </div>
-                      <div className="mt-1 text-[10px] text-white/30 truncate px-0.5">{asset}</div>
+                      <div className="mt-1 text-[10px] text-white/60 truncate px-0.5">{asset}</div>
                       {inScene && (
                         <div className="absolute top-1 right-1 text-[8px] bg-green-500/20 text-green-400/70 px-1 py-0.5 rounded">
                           in scene
@@ -956,6 +1051,7 @@ export default function ScenesPage() {
                     </div>
                   )
                 })}
+              </div>
               </div>
             )}
           </div>
@@ -1186,8 +1282,25 @@ export default function ScenesPage() {
                         }}
                       />
                     )}
+                    {/* Color Fill: click overlay */}
+                    {activeTool === 'color-fill' && (
+                      <div
+                        className="absolute inset-0"
+                        style={{ cursor: 'crosshair' }}
+                        onClick={(e) => {
+                          const img = previewImgRef.current
+                          if (!img || !img.naturalWidth) return
+                          const rect = img.getBoundingClientRect()
+                          const scaleX = img.naturalWidth / rect.width
+                          const scaleY = img.naturalHeight / rect.height
+                          const clickX = Math.round((e.clientX - rect.left) * scaleX)
+                          const clickY = Math.round((e.clientY - rect.top) * scaleY)
+                          cfSampleAndFill(clickX, clickY)
+                        }}
+                      />
+                    )}
                     {/* Pivot overlay (not during tool use) */}
-                    {!['ai-edit', 'magic-wand', 'rotate'].includes(activeTool) && (() => {
+                    {!['ai-edit', 'magic-wand', 'rotate', 'color-fill'].includes(activeTool) && (() => {
                       const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
                       const layer = getLayerForAsset(asset)
                       const pivot = layer?.pivot || [0.5, 0.5]
@@ -1301,7 +1414,7 @@ export default function ScenesPage() {
               )}
 
               <div className="text-center">
-                <div className="text-xs text-white/30">
+                <div className="text-xs text-white/60">
                   {activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset}
                 </div>
                 {activeTool !== 'crop' && (() => {
@@ -1310,14 +1423,14 @@ export default function ScenesPage() {
                   const pivot = layer?.pivot || [0.5, 0.5]
                   const isDefault = !layer?.pivot
                   return (
-                    <div className="text-[10px] text-white/20 mt-1 font-mono flex items-center justify-center gap-2">
-                      <Crosshair className="w-3 h-3 text-yellow-400/50" />
-                      <span className={isDefault ? 'text-white/10' : ''}>
+                    <div className="text-[10px] text-white/40 mt-1 font-mono flex items-center justify-center gap-2">
+                      <Crosshair className="w-3 h-3 text-yellow-400/60" />
+                      <span className={isDefault ? 'text-white/30' : ''}>
                         {pivot[0].toFixed(2)}, {pivot[1].toFixed(2)}
                         {isDefault && !layer ? ' (click to set)' : isDefault ? ' (default)' : ''}
                       </span>
                       {layer?.role === 'head' && layer.asset !== asset && (
-                        <span className="text-amber-400/30">via {layer.id}</span>
+                        <span className="text-amber-400/50">via {layer.id}</span>
                       )}
                     </div>
                   )
@@ -1536,8 +1649,8 @@ export default function ScenesPage() {
                 <button
                   onClick={() => {
                     setActiveTool(activeTool === 'bg-removal' ? 'none' : 'bg-removal')
-                    setCrop(undefined)
-                    setCroppedDataUrl(null)
+                    setCrop(undefined); setCroppedDataUrl(null)
+                    setCfColor(null); setCfResult(null)
                   }}
                   className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
                              border transition-colors
@@ -1551,11 +1664,9 @@ export default function ScenesPage() {
                 <button
                   onClick={() => {
                     setActiveTool(activeTool === 'crop' ? 'none' : 'crop')
-                    setBgResults([])
-                    setBgSelected(null)
-                    setBgHovered(null)
-                    setCrop(undefined)
-                    setCroppedDataUrl(null)
+                    setBgResults([]); setBgSelected(null); setBgHovered(null)
+                    setCrop(undefined); setCroppedDataUrl(null)
+                    setCfColor(null); setCfResult(null)
                   }}
                   className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
                              border transition-colors
@@ -1574,6 +1685,7 @@ export default function ScenesPage() {
                     setBgResults([]); setBgSelected(null); setBgHovered(null)
                     setCrop(undefined); setCroppedDataUrl(null)
                     setMwResult(null); setRotateAngle(0)
+                    setCfColor(null); setCfResult(null)
                   }}
                   className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
                              border transition-colors
@@ -1589,7 +1701,7 @@ export default function ScenesPage() {
                     setActiveTool(activeTool === 'magic-wand' ? 'none' : 'magic-wand')
                     setBgResults([]); setBgSelected(null); setBgHovered(null)
                     setCrop(undefined); setCroppedDataUrl(null)
-                    setMwResult(null)
+                    setMwResult(null); setCfColor(null); setCfResult(null)
                     setAiEditResults([]); setAiEditSelected(null)
                   }}
                   className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
@@ -1609,6 +1721,7 @@ export default function ScenesPage() {
                     setBgResults([]); setBgSelected(null); setBgHovered(null)
                     setCrop(undefined); setCroppedDataUrl(null)
                     setMwResult(null); setRotateAngle(0)
+                    setCfColor(null); setCfResult(null)
                     setAiEditResults([]); setAiEditSelected(null)
                   }}
                   className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
@@ -1619,6 +1732,24 @@ export default function ScenesPage() {
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   Rotate
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveTool(activeTool === 'color-fill' ? 'none' : 'color-fill')
+                    setBgResults([]); setBgSelected(null); setBgHovered(null)
+                    setCrop(undefined); setCroppedDataUrl(null)
+                    setMwResult(null); setRotateAngle(0)
+                    setCfColor(null); setCfResult(null)
+                    setAiEditResults([]); setAiEditSelected(null)
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                             border transition-colors
+                             ${activeTool === 'color-fill'
+                               ? 'bg-pink-500/20 border-pink-400/30 text-pink-300'
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                >
+                  <Pipette className="w-3.5 h-3.5" />
+                  Fill
                 </button>
               </div>
             </div>
@@ -2075,6 +2206,53 @@ export default function ScenesPage() {
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ── Color Fill panel ── */}
+            {activeTool === 'color-fill' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                  <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Color Fill</div>
+                  <p className="text-[10px] text-white/30">
+                    Click on the asset to sample a color. All non-transparent pixels will be filled with that color.
+                  </p>
+                  {cfColor && (
+                    <div className="space-y-3">
+                      <div className="flex items-center gap-2">
+                        <div className="w-6 h-6 rounded border border-white/20" style={{ backgroundColor: cfColor }} />
+                        <span className="text-xs text-white/60 font-mono">{cfColor}</span>
+                      </div>
+                      <p className="text-[10px] text-white/30">Click again to sample a different color.</p>
+                    </div>
+                  )}
+                </div>
+                {cfResult && (
+                  <div className="p-3 border-t border-white/[0.06] flex flex-col gap-2 shrink-0">
+                    <button
+                      onClick={() => saveColorFill(false)}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-pink-500/20 text-pink-300 border border-pink-400/30
+                                 hover:bg-pink-500/30 transition-colors"
+                    >
+                      <Save className="w-3 h-3" /> Overwrite
+                    </button>
+                    <button
+                      onClick={() => saveColorFill(true)}
+                      className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                 hover:bg-white/[0.08] hover:text-white/70 transition-colors"
+                    >
+                      <Plus className="w-3 h-3" /> Save as New
+                    </button>
+                    <button
+                      onClick={() => { setCfColor(null); setCfResult(null) }}
+                      className="text-[10px] text-white/30 hover:text-white/50 transition-colors text-center"
+                    >
+                      Reset
+                    </button>
                   </div>
                 )}
               </div>
