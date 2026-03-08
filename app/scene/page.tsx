@@ -63,6 +63,7 @@ const DEFAULT_SCRIPT: SceneAction[] = [
 
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'angry' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
+  { type: 'setState', target: 'cat', group: 'pose', value: 'hands-on-hips' },
   { type: 'say', text: "So I give it the look. You know the look." },
   { type: 'wait', ms: 400 },
 
@@ -72,15 +73,18 @@ const DEFAULT_SCRIPT: SceneAction[] = [
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
   { type: 'say', text: "[slow] The look that says... you picked the wrong apartment, buddy." },
   { type: 'wait', ms: 300 },
+  { type: 'setState', target: 'cat', group: 'pose', value: 'default' },
 
   // ── ACT 4: The Chase ──
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'happy' },
   { type: 'moveTo', x: 120, ms: 800 },
   { type: 'wait', ms: 200 },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'right' },
+  { type: 'setState', target: 'cat', group: 'pose', value: 'pointing-up' },
   { type: 'say', text: "[excited] And I POUNCE!" },
   { type: 'wait', ms: 200 },
 
+  { type: 'setState', target: 'cat', group: 'pose', value: 'default' },
   { type: 'moveTo', x: -100, ms: 700 },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
   { type: 'wait', ms: 200 },
@@ -133,12 +137,14 @@ const DEFAULT_SCRIPT: SceneAction[] = [
   { type: 'wait', ms: 300 },
 
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'smug' },
+  { type: 'setState', target: 'cat', group: 'pose', value: 'hands-on-hips' },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'up' },
   { type: 'wait', ms: 400 },
   { type: 'setState', target: 'cat.head', group: 'gaze', value: 'center' },
   { type: 'say', text: "[slow] But I still caught it. Because I'm a professional." },
   { type: 'wait', ms: 500 },
 
+  { type: 'setState', target: 'cat', group: 'pose', value: 'default' },
   { type: 'setState', target: 'cat.head', group: 'expression', value: 'content' },
   { type: 'wait', ms: 800 },
 

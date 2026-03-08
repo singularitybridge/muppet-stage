@@ -91,11 +91,16 @@ export function createCatBehavior(): ActorBehavior {
       const offset = { x: puppetState.x, y: 0 }
       const rigTransform = `rotate(${rigRot.toFixed(3)}deg) translate(${rigTx.toFixed(2)}px, ${rigTy.toFixed(2)}px)`
 
-      // Build active states — cat behavior also manages background state
+      // Build active states — cat behavior manages background + pose state
       const bgScene = puppetState.states?.background?.scene ?? puppetState.bgVariant
       const activeStates: Record<string, string> = {}
       if (bgScene && bgScene !== 'default') {
         activeStates['background:scene'] = bgScene
+      }
+
+      const pose = puppetState.states?.cat?.pose
+      if (pose && pose !== 'default') {
+        activeStates.pose = pose
       }
 
       return {

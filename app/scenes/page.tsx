@@ -4,12 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactCrop, { type Crop } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import {
-  ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, Gamepad2, Image, Layers, Loader2,
+  ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, FlipHorizontal2, Gamepad2, Image, Layers, Loader2,
   Lock, Minus, Moon, Move, Pencil, Pipette, Plus, RotateCcw, RotateCw, Save, Scissors, Search, Sparkles, Sun, Trash2, Unlock, Wand2, X,
 } from 'lucide-react'
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
 import { imageToDataUrl } from '@/lib/region-clear'
 import { EDIT_MODELS, PROMPT_PRESETS } from '@/lib/ai-edit-models'
+import CanvasExpand from '@/components/CanvasExpand'
 import {
   Dialog, DialogDescription, DialogFooter,
   DialogHeader, DialogTitle,
@@ -20,7 +21,7 @@ import type { SceneConfig, PartNode, ActiveStates } from '@/lib/scene-types'
 import { flattenTree, getNodeEntries, findNodeByPath, updateNodeAtPath, patchPartAtPath, removeNodeAtPath, addNodeAtPath, getStatesForPath, getStateAssets } from '@/lib/scene-utils'
 
 type Mode = 'assets' | 'compose'
-type Tool = 'none' | 'bg-removal' | 'crop' | 'ai-edit' | 'magic-wand' | 'rotate' | 'color-fill'
+type Tool = 'none' | 'bg-removal' | 'crop' | 'ai-edit' | 'magic-wand' | 'rotate' | 'color-fill' | 'mirror'
 
 interface AiEditResult {
   model: string
@@ -101,6 +102,7 @@ export default function ScenesPage() {
   const [aiEditSelected, setAiEditSelected] = useState<number | null>(null)
   const [aiEditHovered, setAiEditHovered] = useState<number | null>(null)
   const [aiEditError, setAiEditError] = useState<string | null>(null)
+  const [aiEditExpand, setAiEditExpand] = useState({ top: 0, right: 0, bottom: 0, left: 0 })
 
   // Magic Wand state
   const [mwTolerance, setMwTolerance] = useState(30)
@@ -108,6 +110,7 @@ export default function ScenesPage() {
 
   // Rotate state
   const [rotateAngle, setRotateAngle] = useState(0)
+  const [mirrorAxis, setMirrorAxis] = useState<'horizontal' | 'vertical' | null>(null)
 
   // Color fill state
   const [cfColor, setCfColor] = useState<string | null>(null)
@@ -161,6 +164,7 @@ export default function ScenesPage() {
     setAiEditError(null)
     setMwResult(null)
     setRotateAngle(0)
+    setMirrorAxis(null)
     // Unlock preview container size
     previewLockedSize.current = null
     if (previewContainerRef.current) {
@@ -201,6 +205,7 @@ export default function ScenesPage() {
           setAiEditError(null)
           setMwResult(null)
           setRotateAngle(0)
+          setMirrorAxis(null)
         }
       }
     }
@@ -560,10 +565,16 @@ export default function ScenesPage() {
       const src = `/api/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
       const imgDataUrl = await imageToDataUrl(src)
 
+      const hasExpand = aiEditExpand.top + aiEditExpand.right + aiEditExpand.bottom + aiEditExpand.left > 0
       const res = await fetch('/api/ai-edit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ models: aiEditModels, imageDataUrl: imgDataUrl, editPrompt: aiEditPrompt }),
+        body: JSON.stringify({
+          models: aiEditModels,
+          imageDataUrl: imgDataUrl,
+          editPrompt: aiEditPrompt,
+          ...(hasExpand && { expand: aiEditExpand }),
+        }),
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'AI edit failed')
@@ -749,6 +760,55 @@ export default function ScenesPage() {
     setActiveTool('none')
   }
 
+  // ── Mirror ──────────────────────────────────────────────────────────────
+
+  async function applyMirror() {
+    if (!previewAsset || !mirrorAxis) return
+    const src = `/api/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    const imgDataUrl = await imageToDataUrl(src)
+
+    const img = new window.Image()
+    await new Promise<void>((resolve) => { img.onload = () => resolve(); img.src = imgDataUrl })
+
+    const canvas = document.createElement('canvas')
+    canvas.width = img.width
+    canvas.height = img.height
+    const ctx = canvas.getContext('2d')!
+
+    if (mirrorAxis === 'horizontal') {
+      ctx.translate(img.width, 0)
+      ctx.scale(-1, 1)
+    } else {
+      ctx.translate(0, img.height)
+      ctx.scale(1, -1)
+    }
+    ctx.drawImage(img, 0, 0)
+
+    return canvas.toDataURL('image/png')
+  }
+
+  async function saveMirror(asNew: boolean) {
+    const dataUrl = await applyMirror()
+    if (!dataUrl || !previewAsset) return
+
+    if (asNew) {
+      openSaveAsNewDialog(dataUrl, 'mirrored')
+      return
+    }
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: previewAsset, dataUrl }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    setCacheBust(Date.now())
+    setMirrorAxis(null)
+    setActiveTool('none')
+  }
+
   // ── Color Fill (sample + fill preserving alpha) ──────────────────────────
 
   async function cfSampleAndFill(clickX: number, clickY: number) {
@@ -924,6 +984,12 @@ export default function ScenesPage() {
   // Extract just the filename from a scene-relative asset path
   function assetDisplayName(asset: string): string {
     return asset.split('/').pop() || asset
+  }
+
+  function ensureExtension(name: string, originalPath: string): string {
+    const ext = originalPath.match(/\.[^.]+$/)?.[0] || '.png'
+    if (name.match(/\.[^.]+$/)) return name
+    return name + ext
   }
 
   // Find which part node owns a given asset
@@ -1148,7 +1214,7 @@ export default function ScenesPage() {
                 </button>
                 <a
                   href={`${assetBase}/${previewAsset}`}
-                  download={previewAsset ? assetDisplayName(previewAsset) : ''}
+                  download={previewAsset ? ensureExtension(assetDisplayName(previewAsset), previewAsset) : ''}
                   title="Download"
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
                              bg-white/[0.04] text-white/60 border border-white/[0.08]
@@ -1285,7 +1351,7 @@ export default function ScenesPage() {
                     backgroundImage: 'repeating-conic-gradient(#333 0% 25%, #222 0% 50%)',
                     backgroundSize: '16px 16px',
                   } : {}),
-                  ...(activeTool === 'rotate' ? { overflow: 'visible' } : {}),
+                  ...(['rotate', 'mirror'].includes(activeTool) ? { overflow: 'visible' } : {}),
                 }}
               >
                 {activeTool === 'crop' && !croppedDataUrl ? (
@@ -1300,19 +1366,42 @@ export default function ScenesPage() {
                   </ReactCrop>
                 ) : (
                   <div className="relative" ref={previewContainerRef} style={{ backgroundColor: '#1a1a1a' }}>
-                    <img
-                      ref={previewImgRef}
-                      src={getPreviewSrc()}
-                      alt={previewAsset}
-                      className="block max-w-full"
-                      style={{
-                        maxHeight: 'calc(100vh - 220px)',
-                        ...(activeTool === 'rotate' && rotateAngle !== 0 ? {
-                          transform: `rotate(${rotateAngle}deg)`,
-                          transition: 'transform 0.15s ease-out',
-                        } : {}),
-                      }}
-                    />
+                    {/* AI Edit: always show CanvasExpand with optional result overlay */}
+                    {activeTool === 'ai-edit' ? (
+                      <div className="flex items-center justify-center p-5">
+                        <CanvasExpand
+                          src={`${assetBase}/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`}
+                          value={aiEditExpand}
+                          onChange={setAiEditExpand}
+                          resultSrc={(() => {
+                            const idx = aiEditHovered ?? aiEditSelected
+                            if (idx !== null && aiEditResults[idx]?.imageBytes) {
+                              return `data:image/png;base64,${aiEditResults[idx].imageBytes}`
+                            }
+                            return null
+                          })()}
+                          maxHeight="calc(100vh - 280px)"
+                        />
+                      </div>
+                    ) : (
+                      <img
+                        ref={previewImgRef}
+                        src={getPreviewSrc()}
+                        alt={previewAsset}
+                        className="block max-w-full"
+                        style={{
+                          maxHeight: 'calc(100vh - 220px)',
+                          ...(activeTool === 'rotate' && rotateAngle !== 0 ? {
+                            transform: `rotate(${rotateAngle}deg)`,
+                            transition: 'transform 0.15s ease-out',
+                          } : {}),
+                          ...(activeTool === 'mirror' && mirrorAxis ? {
+                            transform: mirrorAxis === 'horizontal' ? 'scaleX(-1)' : 'scaleY(-1)',
+                            transition: 'transform 0.15s ease-out',
+                          } : {}),
+                        }}
+                      />
+                    )}
                     {/* Magic Wand: click overlay */}
                     {activeTool === 'magic-wand' && (
                       <div
@@ -1348,7 +1437,7 @@ export default function ScenesPage() {
                       />
                     )}
                     {/* Pivot overlay (not during tool use) */}
-                    {!['ai-edit', 'magic-wand', 'rotate', 'color-fill'].includes(activeTool) && (() => {
+                    {!['ai-edit', 'magic-wand', 'rotate', 'color-fill', 'mirror'].includes(activeTool) && (() => {
                       const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
                       const match = asset ? getPartForAsset(asset) : undefined
                       const pivot = match?.part.pivot || [0.5, 0.5]
@@ -1451,6 +1540,52 @@ export default function ScenesPage() {
                       </button>
                       <button
                         onClick={() => saveRotate(true)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                                   bg-green-500/20 text-green-300 border border-green-400/20
+                                   hover:bg-green-500/30 transition-colors"
+                      >
+                        <Plus className="w-3 h-3" /> Save as New
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ── Mirror inline controls ── */}
+              {activeTool === 'mirror' && (
+                <div className="flex flex-col items-center gap-2 mt-2 w-full max-w-md">
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => setMirrorAxis(mirrorAxis === 'horizontal' ? null : 'horizontal')}
+                      className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium border transition-colors
+                        ${mirrorAxis === 'horizontal'
+                          ? 'bg-cyan-500/20 border-cyan-400/30 text-cyan-300'
+                          : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70'}`}
+                    >
+                      <FlipHorizontal2 className="w-3.5 h-3.5" /> Flip H
+                    </button>
+                    <button
+                      onClick={() => setMirrorAxis(mirrorAxis === 'vertical' ? null : 'vertical')}
+                      className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-medium border transition-colors
+                        ${mirrorAxis === 'vertical'
+                          ? 'bg-cyan-500/20 border-cyan-400/30 text-cyan-300'
+                          : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70'}`}
+                    >
+                      <FlipHorizontal2 className="w-3.5 h-3.5 rotate-90" /> Flip V
+                    </button>
+                  </div>
+                  {mirrorAxis && (
+                    <div className="flex gap-2 mt-1">
+                      <button
+                        onClick={() => saveMirror(false)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                                   bg-blue-500/20 text-blue-300 border border-blue-400/20
+                                   hover:bg-blue-500/30 transition-colors"
+                      >
+                        <Save className="w-3 h-3" /> Save
+                      </button>
+                      <button
+                        onClick={() => saveMirror(true)}
                         className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
                                    bg-green-500/20 text-green-300 border border-green-400/20
                                    hover:bg-green-500/30 transition-colors"
@@ -1694,7 +1829,7 @@ export default function ScenesPage() {
                     setActiveTool(activeTool === 'ai-edit' ? 'none' : 'ai-edit')
                     setBgResults([]); setBgSelected(null); setBgHovered(null)
                     setCrop(undefined); setCroppedDataUrl(null)
-                    setMwResult(null); setRotateAngle(0)
+                    setMwResult(null); setRotateAngle(0); setMirrorAxis(null)
                     setCfColor(null); setCfResult(null)
                   }}
                   className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
@@ -1730,7 +1865,7 @@ export default function ScenesPage() {
                     setActiveTool(activeTool === 'rotate' ? 'none' : 'rotate')
                     setBgResults([]); setBgSelected(null); setBgHovered(null)
                     setCrop(undefined); setCroppedDataUrl(null)
-                    setMwResult(null); setRotateAngle(0)
+                    setMwResult(null); setRotateAngle(0); setMirrorAxis(null)
                     setCfColor(null); setCfResult(null)
                     setAiEditResults([]); setAiEditSelected(null)
                   }}
@@ -1748,7 +1883,7 @@ export default function ScenesPage() {
                     setActiveTool(activeTool === 'color-fill' ? 'none' : 'color-fill')
                     setBgResults([]); setBgSelected(null); setBgHovered(null)
                     setCrop(undefined); setCroppedDataUrl(null)
-                    setMwResult(null); setRotateAngle(0)
+                    setMwResult(null); setRotateAngle(0); setMirrorAxis(null)
                     setCfColor(null); setCfResult(null)
                     setAiEditResults([]); setAiEditSelected(null)
                   }}
@@ -1760,6 +1895,25 @@ export default function ScenesPage() {
                 >
                   <Pipette className="w-3.5 h-3.5" />
                   Fill
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveTool(activeTool === 'mirror' ? 'none' : 'mirror')
+                    setBgResults([]); setBgSelected(null); setBgHovered(null)
+                    setCrop(undefined); setCroppedDataUrl(null)
+                    setMwResult(null); setRotateAngle(0); setMirrorAxis(null)
+                    setCfColor(null); setCfResult(null)
+                    setAiEditResults([]); setAiEditSelected(null)
+                    setMirrorAxis(null)
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                             border transition-colors
+                             ${activeTool === 'mirror'
+                               ? 'bg-cyan-500/20 border-cyan-400/30 text-cyan-300'
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white/80 hover:bg-white/[0.08]'}`}
+                >
+                  <FlipHorizontal2 className="w-3.5 h-3.5" />
+                  Mirror
                 </button>
               </div>
             </div>
@@ -2014,6 +2168,44 @@ export default function ScenesPage() {
                     className="w-full bg-white/[0.04] border border-white/[0.08] rounded-md px-2.5 py-2 text-xs text-white/80
                                placeholder:text-white/45 focus:outline-none focus:border-purple-400/40 resize-none"
                   />
+
+                  {/* Canvas expand — drag handles on preview, presets here */}
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Expand Canvas</div>
+                    <p className="text-[10px] text-white/35">Drag edges on the preview to expand. Or use presets:</p>
+                    <div className="flex gap-1 flex-wrap">
+                      {[
+                        { label: '+50 all', v: { top: 50, right: 50, bottom: 50, left: 50 } },
+                        { label: '+100 all', v: { top: 100, right: 100, bottom: 100, left: 100 } },
+                        { label: '+80 bottom', v: { top: 0, right: 0, bottom: 80, left: 0 } },
+                        { label: '+80 top', v: { top: 80, right: 0, bottom: 0, left: 0 } },
+                        { label: '+60 sides', v: { top: 0, right: 60, bottom: 0, left: 60 } },
+                      ].map(p => (
+                        <button
+                          key={p.label}
+                          onClick={() => setAiEditExpand(p.v)}
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.06] text-white/40
+                                     hover:text-white/60 hover:bg-white/[0.08] transition-colors"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                      {(aiEditExpand.top + aiEditExpand.right + aiEditExpand.bottom + aiEditExpand.left > 0) && (
+                        <button
+                          onClick={() => setAiEditExpand({ top: 0, right: 0, bottom: 0, left: 0 })}
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-red-500/10 border border-red-400/20 text-red-300/60
+                                     hover:text-red-300/80 hover:bg-red-500/20 transition-colors"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                    {(aiEditExpand.top + aiEditExpand.right + aiEditExpand.bottom + aiEditExpand.left > 0) && (
+                      <div className="text-[10px] text-purple-300/60 font-mono">
+                        T:{aiEditExpand.top} R:{aiEditExpand.right} B:{aiEditExpand.bottom} L:{aiEditExpand.left}
+                      </div>
+                    )}
+                  </div>
 
                   {/* Model selection */}
                   <div className="space-y-2">
@@ -2275,6 +2467,18 @@ export default function ScenesPage() {
                   <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Rotate</div>
                   <p className="text-[10px] text-white/45">
                     Use the slider below the preview to rotate. Click a preset angle or drag the slider for fine control.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* ── Mirror panel (controls are inline with preview) ── */}
+            {activeTool === 'mirror' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                  <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Mirror</div>
+                  <p className="text-[10px] text-white/45">
+                    Click Flip H or Flip V below the preview to mirror the image horizontally or vertically.
                   </p>
                 </div>
               </div>

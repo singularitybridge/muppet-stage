@@ -54,11 +54,20 @@ export async function POST(req: NextRequest) {
 
   fal.config({ credentials: falKey })
 
-  const { models, imageDataUrl, editPrompt } = await req.json()
+  const { models, imageDataUrl, editPrompt, expand } = await req.json()
 
   if (!models?.length || !imageDataUrl || !editPrompt) {
     return NextResponse.json({ error: 'models, imageDataUrl, and editPrompt required' }, { status: 400 })
   }
+
+  // expand: { top, right, bottom, left } in pixels (optional)
+  const pad = {
+    top: Math.max(0, expand?.top ?? 0),
+    right: Math.max(0, expand?.right ?? 0),
+    bottom: Math.max(0, expand?.bottom ?? 0),
+    left: Math.max(0, expand?.left ?? 0),
+  }
+  const hasExpand = pad.top + pad.right + pad.bottom + pad.left > 0
 
   try {
     // Get original image dimensions
@@ -68,8 +77,32 @@ export async function POST(req: NextRequest) {
     const origW = origMeta.width!
     const origH = origMeta.height!
 
-    // Upload image once, reuse for all models
-    const uploadedImageUrl = await uploadImageToFal(imageDataUrl)
+    // If expanding, pad the image with solid background before uploading
+    let uploadBuffer: Buffer = origBuffer
+    let targetW = origW
+    let targetH = origH
+
+    if (hasExpand) {
+      targetW = origW + pad.left + pad.right
+      targetH = origH + pad.top + pad.bottom
+
+      uploadBuffer = await sharp(origBuffer)
+        .extend({
+          top: pad.top,
+          bottom: pad.bottom,
+          left: pad.left,
+          right: pad.right,
+          background: { r: 30, g: 30, b: 30, alpha: 1 },
+        })
+        .png()
+        .toBuffer()
+    }
+
+    // Upload (possibly expanded) image once, reuse for all models
+    const expandedDataUrl = hasExpand
+      ? `data:image/png;base64,${uploadBuffer.toString('base64')}`
+      : imageDataUrl
+    const uploadedImageUrl = await uploadImageToFal(expandedDataUrl)
 
     // Run all models in parallel
     const results = await Promise.all(
@@ -82,9 +115,9 @@ export async function POST(req: NextRequest) {
           const res = await fetch(imageUrl)
           const buf = Buffer.from(await res.arrayBuffer())
 
-          // Resize to match original dimensions
+          // Resize to match target dimensions (original or expanded)
           const resized = await sharp(buf)
-            .resize(origW, origH, { fit: 'fill' })
+            .resize(targetW, targetH, { fit: 'fill' })
             .png()
             .toBuffer()
 
@@ -93,6 +126,8 @@ export async function POST(req: NextRequest) {
             imageBytes: resized.toString('base64'),
             mimeType: 'image/png',
             time: (Date.now() - startTime) / 1000,
+            width: targetW,
+            height: targetH,
           }
         } catch (error: any) {
           const detail = error?.body?.detail || error?.body?.message || error?.message || 'Edit failed'
@@ -107,7 +142,7 @@ export async function POST(req: NextRequest) {
       })
     )
 
-    return NextResponse.json({ results })
+    return NextResponse.json({ results, expanded: hasExpand, targetW, targetH })
   } catch (error: any) {
     const msg = error?.message || 'AI edit failed'
     console.error('AI Edit error:', msg)
