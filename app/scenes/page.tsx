@@ -10,6 +10,12 @@ import {
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
 import { imageToDataUrl } from '@/lib/region-clear'
 import { EDIT_MODELS, PROMPT_PRESETS } from '@/lib/ai-edit-models'
+import {
+  Dialog, DialogDescription, DialogFooter,
+  DialogHeader, DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -129,6 +135,11 @@ export default function ScenesPage() {
   // Asset hover preview
   const [hoveredAsset, setHoveredAsset] = useState<string | null>(null)
 
+  // Dialog state (replaces window.prompt / window.confirm)
+  const [dialogMode, setDialogMode] = useState<'rename' | 'duplicate' | 'delete' | null>(null)
+  const [dialogAsset, setDialogAsset] = useState<string>('')
+  const [dialogInput, setDialogInput] = useState('')
+
   // Load scene
   useEffect(() => {
     fetch(`/api/scenes/${SCENE_SLUG}`)
@@ -242,16 +253,28 @@ export default function ScenesPage() {
   }
 
   // Add asset as new layer
-  function addAssetAsLayer(asset: string) {
+  // Fixed pixel-to-canvas scale (derived from head: 405px → 113 canvas units)
+  const ASSET_SCALE = 0.28
+
+  async function addAssetAsLayer(asset: string) {
     if (!config) return
+    const img = new window.Image()
+    img.src = `/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    await new Promise<void>((resolve) => { img.onload = () => resolve(); img.onerror = () => resolve() })
+
+    const w = Math.round((img.naturalWidth || 150) * ASSET_SCALE)
+    const h = Math.round((img.naturalHeight || 200) * ASSET_SCALE)
+    const canvasW = config.canvas.width
+    const canvasH = config.canvas.height
+
     const maxZ = Math.max(0, ...config.layers.map(l => l.z))
     const newLayer: Layer = {
       id: asset.replace(/\.[^.]+$/, ''),
       asset,
-      x: 100,
-      y: 100,
-      width: 150,
-      height: 200,
+      x: Math.round((canvasW - w) / 2),
+      y: Math.round((canvasH - h) / 2),
+      width: w,
+      height: h,
       z: maxZ + 1,
       visible: true,
       locked: false,
@@ -261,64 +284,68 @@ export default function ScenesPage() {
     setDirty(true)
   }
 
-  async function duplicateAsset(asset: string) {
+  function openDuplicateDialog(asset: string) {
     const baseName = asset.replace(/\.[^.]+$/, '')
     const ext = asset.match(/\.[^.]+$/)?.[0] || '.png'
-    const defaultName = `${baseName}-copy${ext}`
-    const newName = window.prompt('New filename:', defaultName)
-    if (!newName) return
-
-    // Load the original image as data URL
-    const src = `/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
-    const dataUrl = await imageToDataUrl(src)
-
-    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename: newName, dataUrl }),
-    })
-
-    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
-    if (data.assets) setAssets(data.assets)
-    setPreviewAsset(newName)
-    setCacheBust(Date.now())
+    setDialogAsset(asset)
+    setDialogInput(`${baseName}-copy${ext}`)
+    setDialogMode('duplicate')
   }
 
-  async function deleteAsset(asset: string) {
-    if (!window.confirm(`Delete "${asset}"?`)) return
-
-    await fetch(`/api/scenes/${SCENE_SLUG}/delete-asset`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename: asset }),
-    })
-
-    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
-    if (data.assets) setAssets(data.assets)
-    if (previewAsset === asset) setPreviewAsset(null)
+  function openDeleteDialog(asset: string) {
+    setDialogAsset(asset)
+    setDialogMode('delete')
   }
 
-  async function renameAsset(asset: string) {
-    const newName = window.prompt('New filename:', asset)
-    if (!newName || newName === asset) return
+  function openRenameDialog(asset: string) {
+    setDialogAsset(asset)
+    setDialogInput(asset)
+    setDialogMode('rename')
+  }
 
-    const res = await fetch(`/api/scenes/${SCENE_SLUG}/rename-asset`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ oldFilename: asset, newFilename: newName }),
-    })
-    const result = await res.json()
-    if (!res.ok) {
-      alert(result.error || 'Rename failed')
-      return
+  async function handleDialogConfirm() {
+    const mode = dialogMode
+    const asset = dialogAsset
+    const input = dialogInput.trim()
+    setDialogMode(null)
+
+    if (mode === 'duplicate') {
+      if (!input) return
+      const src = `/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
+      const dataUrl = await imageToDataUrl(src)
+      await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: input, dataUrl }),
+      })
+      const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+      if (data.assets) setAssets(data.assets)
+      setPreviewAsset(input)
+      setCacheBust(Date.now())
+    } else if (mode === 'delete') {
+      await fetch(`/api/scenes/${SCENE_SLUG}/delete-asset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: asset }),
+      })
+      const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+      if (data.assets) setAssets(data.assets)
+      if (previewAsset === asset) setPreviewAsset(null)
+    } else if (mode === 'rename') {
+      if (!input || input === asset) return
+      const res = await fetch(`/api/scenes/${SCENE_SLUG}/rename-asset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oldFilename: asset, newFilename: input }),
+      })
+      const result = await res.json()
+      if (!res.ok) return
+      const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+      if (data.config) setConfig(data.config)
+      if (data.assets) setAssets(data.assets)
+      setPreviewAsset(result.filename)
+      setCacheBust(Date.now())
     }
-
-    // Reload scene (config may have been updated with new filename)
-    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
-    if (data.config) setConfig(data.config)
-    if (data.assets) setAssets(data.assets)
-    setPreviewAsset(result.filename)
-    setCacheBust(Date.now())
   }
 
   // Canvas drag handlers
@@ -880,7 +907,7 @@ export default function ScenesPage() {
                     <GripVertical className="w-3 h-3 text-white/15 shrink-0" />
                     <div className="w-8 h-8 rounded bg-white/[0.04] overflow-hidden shrink-0 flex items-center justify-center">
                       {layer.visible && (
-                        <img src={`${assetBase}/${layer.asset}`} alt="" className="w-full h-full object-cover" />
+                        <img src={`${assetBase}/${layer.asset}`} alt="" className="w-full h-full object-contain" />
                       )}
                     </div>
                     <div className="flex-1 min-w-0">
@@ -918,7 +945,7 @@ export default function ScenesPage() {
                         onMouseEnter={() => previewAsset && setHoveredAsset(asset)}
                         onMouseLeave={() => setHoveredAsset(null)}
                       >
-                        <img src={`${assetBase}/${asset}`} alt={asset} className="w-full h-full object-cover" />
+                        <img src={`${assetBase}/${asset}`} alt={asset} className="w-full h-full object-contain p-1" />
                       </div>
                       <div className="mt-1 text-[10px] text-white/30 truncate px-0.5">{asset}</div>
                       {inScene && (
@@ -939,7 +966,7 @@ export default function ScenesPage() {
               <div className="flex items-center gap-1.5">
                 <div className="text-xs font-semibold text-white/60 truncate flex-1">{previewAsset}</div>
                 <button
-                  onClick={() => renameAsset(previewAsset)}
+                  onClick={() => openRenameDialog(previewAsset)}
                   title="Rename"
                   className="text-white/30 hover:text-white/60 transition-colors shrink-0"
                 >
@@ -962,7 +989,7 @@ export default function ScenesPage() {
                   </button>
                 )}
                 <button
-                  onClick={() => duplicateAsset(previewAsset)}
+                  onClick={() => openDuplicateDialog(previewAsset)}
                   title="Duplicate"
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
                              bg-white/[0.04] text-white/50 border border-white/[0.08]
@@ -981,7 +1008,7 @@ export default function ScenesPage() {
                   <Download className="w-3.5 h-3.5" />
                 </a>
                 <button
-                  onClick={() => deleteAsset(previewAsset)}
+                  onClick={() => openDeleteDialog(previewAsset)}
                   title="Delete"
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
                              bg-white/[0.04] text-red-400/50 border border-white/[0.08]
@@ -1133,7 +1160,7 @@ export default function ScenesPage() {
                       ref={previewImgRef}
                       src={getPreviewSrc()}
                       alt={previewAsset}
-                      className="block w-full h-full object-contain"
+                      className="block max-w-full"
                       style={{
                         maxHeight: 'calc(100vh - 220px)',
                         ...(activeTool === 'rotate' && rotateAngle !== 0 ? {
@@ -1167,7 +1194,7 @@ export default function ScenesPage() {
                       return (
                         <div
                           className="absolute inset-0 cursor-crosshair"
-                          onClick={(e) => {
+                          onClick={async (e) => {
                             const img = previewImgRef.current
                             if (!img || !asset) return
                             const rect = img.getBoundingClientRect()
@@ -1177,12 +1204,17 @@ export default function ScenesPage() {
                             if (layer) {
                               updateLayer(layer.id, { pivot: pivotVal })
                             } else if (config) {
-                              // Auto-add as layer so pivot can be stored
+                              // Auto-add as layer at fixed scale
+                              const w = Math.round((img.naturalWidth || 150) * ASSET_SCALE)
+                              const h = Math.round((img.naturalHeight || 200) * ASSET_SCALE)
+                              const canvasW = config.canvas.width
+                              const canvasH = config.canvas.height
                               const maxZ = Math.max(0, ...config.layers.map(l => l.z))
                               const newLayer: Layer = {
                                 id: asset.replace(/\.[^.]+$/, ''),
                                 asset,
-                                x: 100, y: 100, width: 150, height: 200,
+                                x: Math.round((canvasW - w) / 2), y: Math.round((canvasH - h) / 2),
+                                width: w, height: h,
                                 z: maxZ + 1, visible: true, locked: false, role: 'prop',
                                 pivot: pivotVal,
                               }
@@ -1483,7 +1515,7 @@ export default function ScenesPage() {
                       <img
                         src={`${assetBase}/${asset}`}
                         alt={key}
-                        className="w-full aspect-video object-cover"
+                        className="w-full aspect-video object-contain"
                       />
                       <div className="text-[10px] text-white/30 text-center py-1">{key}</div>
                     </div>
@@ -2062,6 +2094,47 @@ export default function ScenesPage() {
           </div>
         )}
       </div>
+
+      {/* ── Asset dialogs (rename / duplicate / delete) ── */}
+      <Dialog open={dialogMode !== null} onOpenChange={(open) => { if (!open) setDialogMode(null) }}>
+        {dialogMode === 'delete' ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Delete asset</DialogTitle>
+              <DialogDescription>
+                Are you sure you want to delete <span className="font-medium text-white">{dialogAsset}</span>? This cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDialogMode(null)}>Cancel</Button>
+              <Button variant="destructive" onClick={handleDialogConfirm}>Delete</Button>
+            </DialogFooter>
+          </>
+        ) : (
+          <>
+            <DialogHeader>
+              <DialogTitle>{dialogMode === 'rename' ? 'Rename asset' : 'Duplicate asset'}</DialogTitle>
+              <DialogDescription>
+                {dialogMode === 'rename'
+                  ? 'Enter a new filename for the asset.'
+                  : 'Enter a filename for the copy.'}
+              </DialogDescription>
+            </DialogHeader>
+            <Input
+              value={dialogInput}
+              onChange={e => setDialogInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') handleDialogConfirm() }}
+              autoFocus
+            />
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDialogMode(null)}>Cancel</Button>
+              <Button onClick={handleDialogConfirm}>
+                {dialogMode === 'rename' ? 'Rename' : 'Duplicate'}
+              </Button>
+            </DialogFooter>
+          </>
+        )}
+      </Dialog>
     </div>
   )
 }

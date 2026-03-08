@@ -84,18 +84,14 @@
     {
       "id": "cat-head-edited",
       "asset": "cat-head-edited.png",
-      "x": 100,
-      "y": 100,
-      "width": 150,
-      "height": 200,
-      "z": 5,
+      "x": 150,
+      "y": 144,
+      "width": 113,
+      "height": 94,
+      "z": 6,
       "visible": true,
       "locked": false,
-      "role": "prop",
-      "pivot": [
-        0.544,
-        0.876
-      ]
+      "role": "prop"
     }
   ],
   "headVariants": {
