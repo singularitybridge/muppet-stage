@@ -4,10 +4,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactCrop, { type Crop } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import {
-  ArrowLeft, Check, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
-  Lock, Minus, Move, Plus, RotateCcw, Save, Scissors, Trash2, Unlock, X,
+  ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
+  Lock, Minus, Move, Pencil, Plus, RotateCcw, RotateCw, Save, Scissors, Sparkles, Trash2, Unlock, Wand2, X,
 } from 'lucide-react'
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
+import { imageToDataUrl } from '@/lib/region-clear'
+import { EDIT_MODELS, PROMPT_PRESETS } from '@/lib/ai-edit-models'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -35,7 +37,16 @@ interface SceneConfig {
 }
 
 type Mode = 'assets' | 'compose'
-type Tool = 'none' | 'bg-removal' | 'crop'
+type Tool = 'none' | 'bg-removal' | 'crop' | 'ai-edit' | 'magic-wand' | 'rotate'
+
+interface AiEditResult {
+  model: string
+  imageBytes?: string
+  mimeType?: string
+  error?: string
+  time?: number
+  loading?: boolean
+}
 
 const SCENE_SLUG = 'cat-stage'
 
@@ -77,11 +88,39 @@ export default function ScenesPage() {
   const [bgSelected, setBgSelected] = useState<number | null>(null)
   const [bgHovered, setBgHovered] = useState<number | null>(null)
 
+  // AI Edit state
+  const [aiEditPrompt, setAiEditPrompt] = useState('')
+  const [aiEditModels, setAiEditModels] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return ['gemini-3-pro', 'nano-banana-pro']
+    try {
+      const saved = localStorage.getItem('muppet-ai-edit-models')
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed
+      }
+    } catch {}
+    return ['gemini-3-pro', 'nano-banana-pro']
+  })
+  const [aiEditResults, setAiEditResults] = useState<AiEditResult[]>([])
+  const [aiEditRunning, setAiEditRunning] = useState(false)
+  const [aiEditSelected, setAiEditSelected] = useState<number | null>(null)
+  const [aiEditHovered, setAiEditHovered] = useState<number | null>(null)
+  const [aiEditError, setAiEditError] = useState<string | null>(null)
+
+  // Magic Wand state
+  const [mwTolerance, setMwTolerance] = useState(30)
+  const [mwResult, setMwResult] = useState<string | null>(null)
+
+  // Rotate state
+  const [rotateAngle, setRotateAngle] = useState(0)
+
   // Crop state
   const [crop, setCrop] = useState<Crop>()
   const [croppedDataUrl, setCroppedDataUrl] = useState<string | null>(null)
   const cropImgRef = useRef<HTMLImageElement>(null)
   const previewImgRef = useRef<HTMLImageElement>(null)
+  const previewContainerRef = useRef<HTMLDivElement>(null)
+  const previewLockedSize = useRef<{ w: number; h: number } | null>(null)
 
   // Head/mouth preview state (for live preview on canvas)
   const [previewHead, setPreviewHead] = useState<string | null>(null)
@@ -109,7 +148,35 @@ export default function ScenesPage() {
     setBgRunning(false)
     setCrop(undefined)
     setCroppedDataUrl(null)
+    setAiEditResults([])
+    setAiEditSelected(null)
+    setAiEditHovered(null)
+    setAiEditError(null)
+    setMwResult(null)
+    setRotateAngle(0)
+    // Unlock preview container size
+    previewLockedSize.current = null
+    if (previewContainerRef.current) {
+      previewContainerRef.current.style.width = ''
+      previewContainerRef.current.style.height = ''
+    }
   }, [previewAsset])
+
+  // Lock preview container size when AI edit results appear (so hovering doesn't resize)
+  useEffect(() => {
+    const hasResults = aiEditResults.some(r => r.imageBytes)
+    const container = previewContainerRef.current
+    if (!container) return
+    if (hasResults && !previewLockedSize.current) {
+      previewLockedSize.current = { w: container.offsetWidth, h: container.offsetHeight }
+      container.style.width = container.offsetWidth + 'px'
+      container.style.height = container.offsetHeight + 'px'
+    } else if (!hasResults && previewLockedSize.current) {
+      previewLockedSize.current = null
+      container.style.width = ''
+      container.style.height = ''
+    }
+  }, [aiEditResults])
 
   // Escape key cancels active tool
   useEffect(() => {
@@ -122,6 +189,11 @@ export default function ScenesPage() {
           setBgResults([])
           setBgSelected(null)
           setBgHovered(null)
+          setAiEditResults([])
+          setAiEditSelected(null)
+          setAiEditError(null)
+          setMwResult(null)
+          setRotateAngle(0)
         }
       }
     }
@@ -187,6 +259,66 @@ export default function ScenesPage() {
     }
     setConfig({ ...config, layers: [...config.layers, newLayer] })
     setDirty(true)
+  }
+
+  async function duplicateAsset(asset: string) {
+    const baseName = asset.replace(/\.[^.]+$/, '')
+    const ext = asset.match(/\.[^.]+$/)?.[0] || '.png'
+    const defaultName = `${baseName}-copy${ext}`
+    const newName = window.prompt('New filename:', defaultName)
+    if (!newName) return
+
+    // Load the original image as data URL
+    const src = `/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    const dataUrl = await imageToDataUrl(src)
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: newName, dataUrl }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    setPreviewAsset(newName)
+    setCacheBust(Date.now())
+  }
+
+  async function deleteAsset(asset: string) {
+    if (!window.confirm(`Delete "${asset}"?`)) return
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/delete-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: asset }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    if (previewAsset === asset) setPreviewAsset(null)
+  }
+
+  async function renameAsset(asset: string) {
+    const newName = window.prompt('New filename:', asset)
+    if (!newName || newName === asset) return
+
+    const res = await fetch(`/api/scenes/${SCENE_SLUG}/rename-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ oldFilename: asset, newFilename: newName }),
+    })
+    const result = await res.json()
+    if (!res.ok) {
+      alert(result.error || 'Rename failed')
+      return
+    }
+
+    // Reload scene (config may have been updated with new filename)
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.config) setConfig(data.config)
+    if (data.assets) setAssets(data.assets)
+    setPreviewAsset(result.filename)
+    setCacheBust(Date.now())
   }
 
   // Canvas drag handlers
@@ -365,6 +497,205 @@ export default function ScenesPage() {
     setBgHovered(null)
   }
 
+  // ── AI Edit ────────────────────────────────────────────────────────────────
+
+  async function runAiEdit() {
+    if (!previewAsset || !aiEditPrompt.trim() || aiEditModels.length === 0) return
+    setAiEditRunning(true)
+    setAiEditError(null)
+    setAiEditSelected(null)
+    setAiEditHovered(null)
+
+    // Show loading placeholders
+    setAiEditResults(aiEditModels.map(m => ({ model: m, loading: true })))
+
+    try {
+      const src = `/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+      const imgDataUrl = await imageToDataUrl(src)
+
+      const res = await fetch('/api/ai-edit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ models: aiEditModels, imageDataUrl: imgDataUrl, editPrompt: aiEditPrompt }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'AI edit failed')
+      setAiEditResults(data.results)
+    } catch (err: any) {
+      setAiEditError(err?.message || 'AI edit failed')
+      setAiEditResults([])
+    } finally {
+      setAiEditRunning(false)
+    }
+  }
+
+  async function saveAiEdit(asNew: boolean) {
+    if (aiEditSelected === null || !previewAsset) return
+    const result = aiEditResults[aiEditSelected]
+    if (!result?.imageBytes) return
+
+    const baseName = previewAsset.replace(/\.[^.]+$/, '')
+    const filename = asNew ? `${baseName}-edited.png` : previewAsset
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, dataUrl: `data:image/png;base64,${result.imageBytes}` }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    if (asNew) setPreviewAsset(`${baseName}-edited.png`)
+    setCacheBust(Date.now())
+    setActiveTool('none')
+    setAiEditResults([])
+    setAiEditSelected(null)
+  }
+
+  // ── Magic Wand (click color → make transparent) ───────────────────────────
+
+  async function mwFloodFill(clickX: number, clickY: number) {
+    // Load current image (previous result or original asset)
+    const src = mwResult || (() => {
+      if (!previewAsset) return ''
+      return `/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    })()
+    if (!src) return
+
+    const imgDataUrl = src.startsWith('data:') ? src : await imageToDataUrl(src)
+
+    const img = new window.Image()
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve()
+      img.onerror = reject
+      img.src = imgDataUrl
+    })
+
+    const canvas = document.createElement('canvas')
+    canvas.width = img.width
+    canvas.height = img.height
+    const ctx = canvas.getContext('2d')!
+    ctx.drawImage(img, 0, 0)
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const { data, width, height } = imgData
+
+    // Clamp click to image bounds
+    const cx = Math.max(0, Math.min(width - 1, clickX))
+    const cy = Math.max(0, Math.min(height - 1, clickY))
+
+    // Get target color at click
+    const idx = (cy * width + cx) * 4
+    const tR = data[idx], tG = data[idx + 1], tB = data[idx + 2], tA = data[idx + 3]
+
+    // Skip if clicking on already-transparent pixel
+    if (tA < 10) return
+
+    // Flood fill: find all connected pixels within tolerance
+    const visited = new Uint8Array(width * height)
+    const startPos = cx + cy * width
+    const stack = [startPos]
+    visited[startPos] = 1
+
+    while (stack.length > 0) {
+      const pos = stack.pop()!
+      const px = pos % width
+      const py = Math.floor(pos / width)
+      const pi = pos * 4
+
+      // Skip already-transparent pixels
+      if (data[pi + 3] < 10) continue
+
+      const dr = Math.abs(data[pi] - tR)
+      const dg = Math.abs(data[pi + 1] - tG)
+      const db = Math.abs(data[pi + 2] - tB)
+
+      if (dr + dg + db <= mwTolerance * 3) {
+        data[pi + 3] = 0
+
+        const neighbors = [
+          px > 0 ? pos - 1 : -1,
+          px < width - 1 ? pos + 1 : -1,
+          py > 0 ? pos - width : -1,
+          py < height - 1 ? pos + width : -1,
+        ]
+        for (const n of neighbors) {
+          if (n >= 0 && !visited[n]) {
+            visited[n] = 1
+            stack.push(n)
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0)
+    setMwResult(canvas.toDataURL('image/png'))
+  }
+
+  async function saveMagicWand(asNew: boolean) {
+    if (!mwResult || !previewAsset) return
+    const baseName = previewAsset.replace(/\.[^.]+$/, '')
+    const filename = asNew ? `${baseName}-wand.png` : previewAsset
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, dataUrl: mwResult }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    if (asNew) setPreviewAsset(`${baseName}-wand.png`)
+    setCacheBust(Date.now())
+    setMwResult(null)
+    setActiveTool('none')
+  }
+
+  // ── Rotate ────────────────────────────────────────────────────────────────
+
+  async function applyRotate() {
+    if (!previewAsset || rotateAngle === 0) return
+    const src = `/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    const imgDataUrl = await imageToDataUrl(src)
+
+    const img = new window.Image()
+    await new Promise<void>((resolve) => { img.onload = () => resolve(); img.src = imgDataUrl })
+
+    const rad = (rotateAngle * Math.PI) / 180
+    const sin = Math.abs(Math.sin(rad)), cos = Math.abs(Math.cos(rad))
+    const newW = Math.round(img.width * cos + img.height * sin)
+    const newH = Math.round(img.width * sin + img.height * cos)
+
+    const canvas = document.createElement('canvas')
+    canvas.width = newW
+    canvas.height = newH
+    const ctx = canvas.getContext('2d')!
+    ctx.translate(newW / 2, newH / 2)
+    ctx.rotate(rad)
+    ctx.drawImage(img, -img.width / 2, -img.height / 2)
+
+    return canvas.toDataURL('image/png')
+  }
+
+  async function saveRotate(asNew: boolean) {
+    const dataUrl = await applyRotate()
+    if (!dataUrl || !previewAsset) return
+    const baseName = previewAsset.replace(/\.[^.]+$/, '')
+    const filename = asNew ? `${baseName}-rotated.png` : previewAsset
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename, dataUrl }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    if (asNew) setPreviewAsset(`${baseName}-rotated.png`)
+    setCacheBust(Date.now())
+    setRotateAngle(0)
+    setActiveTool('none')
+  }
+
   // ── Crop ────────────────────────────────────────────────────────────────────
 
   const cropMetaRef = useRef<{ origW: number; origH: number; pixelX: number; pixelY: number; pixelW: number; pixelH: number } | null>(null)
@@ -437,6 +768,13 @@ export default function ScenesPage() {
     if (bgIdx !== null && bgResults[bgIdx]?.imageBytes) {
       return `data:image/png;base64,${bgResults[bgIdx].imageBytes}`
     }
+    // AI Edit: hover or selected result replaces main preview
+    const aeIdx = aiEditHovered ?? aiEditSelected
+    if (aeIdx !== null && aiEditResults[aeIdx]?.imageBytes) {
+      return `data:image/png;base64,${aiEditResults[aeIdx].imageBytes}`
+    }
+    // Magic Wand: show result
+    if (mwResult) return mwResult
     // Crop: show cropped result
     if (croppedDataUrl) return croppedDataUrl
     // Asset hover preview (only when no tool is active)
@@ -469,7 +807,7 @@ export default function ScenesPage() {
     return undefined
   }
   const showToolsPanel = mode === 'assets' && previewAsset
-  const showCheckerboard = (bgHovered !== null || bgSelected !== null) && bgResults.some(r => r.imageBytes)
+  const showCheckerboard = ((bgHovered !== null || bgSelected !== null) && bgResults.some(r => r.imageBytes)) || mwResult !== null
 
   return (
     <div className="h-screen bg-stage-bg flex flex-col overflow-hidden">
@@ -598,7 +936,16 @@ export default function ScenesPage() {
           {/* ── Asset info panel ── */}
           {mode === 'assets' && previewAsset && (
             <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
-              <div className="text-xs font-semibold text-white/60 truncate">{previewAsset}</div>
+              <div className="flex items-center gap-1.5">
+                <div className="text-xs font-semibold text-white/60 truncate flex-1">{previewAsset}</div>
+                <button
+                  onClick={() => renameAsset(previewAsset)}
+                  title="Rename"
+                  className="text-white/30 hover:text-white/60 transition-colors shrink-0"
+                >
+                  <Pencil className="w-3 h-3" />
+                </button>
+              </div>
               <div className="text-[10px] text-white/30">
                 {config.layers.some(l => l.asset === previewAsset) ? 'Already in scene' : 'Not in scene'}
               </div>
@@ -614,15 +961,34 @@ export default function ScenesPage() {
                     Add to scene
                   </button>
                 )}
+                <button
+                  onClick={() => duplicateAsset(previewAsset)}
+                  title="Duplicate"
+                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                             bg-white/[0.04] text-white/50 border border-white/[0.08]
+                             hover:bg-white/[0.08] hover:text-white/70 transition-colors"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
                 <a
                   href={`${assetBase}/${previewAsset}`}
                   download={previewAsset}
+                  title="Download"
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
                              bg-white/[0.04] text-white/50 border border-white/[0.08]
                              hover:bg-white/[0.08] hover:text-white/70 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
                 </a>
+                <button
+                  onClick={() => deleteAsset(previewAsset)}
+                  title="Delete"
+                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                             bg-white/[0.04] text-red-400/50 border border-white/[0.08]
+                             hover:bg-red-500/10 hover:text-red-400 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
           )}
@@ -748,6 +1114,7 @@ export default function ScenesPage() {
                     backgroundImage: 'repeating-conic-gradient(#333 0% 25%, #222 0% 50%)',
                     backgroundSize: '16px 16px',
                   } : {}),
+                  ...(activeTool === 'rotate' ? { overflow: 'visible' } : {}),
                 }}
               >
                 {activeTool === 'crop' && !croppedDataUrl ? (
@@ -761,29 +1128,67 @@ export default function ScenesPage() {
                     />
                   </ReactCrop>
                 ) : (
-                  <div className="relative">
+                  <div className="relative" ref={previewContainerRef}>
                     <img
                       ref={previewImgRef}
                       src={getPreviewSrc()}
                       alt={previewAsset}
-                      className="block"
-                      style={{ maxHeight: 'calc(100vh - 220px)' }}
+                      className="block w-full h-full object-contain"
+                      style={{
+                        maxHeight: 'calc(100vh - 220px)',
+                        ...(activeTool === 'rotate' && rotateAngle !== 0 ? {
+                          transform: `rotate(${rotateAngle}deg)`,
+                          transition: 'transform 0.15s ease-out',
+                        } : {}),
+                      }}
                     />
-                    {/* Pivot overlay on asset preview */}
-                    {(() => {
-                      const layer = getLayerForAsset(activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset)
-                      if (!layer) return null
-                      const pivot = layer.pivot || [0.5, 0.5]
+                    {/* Magic Wand: click overlay */}
+                    {activeTool === 'magic-wand' && (
+                      <div
+                        className="absolute inset-0"
+                        style={{ cursor: 'crosshair' }}
+                        onClick={(e) => {
+                          const img = previewImgRef.current
+                          if (!img || !img.naturalWidth) return
+                          const rect = img.getBoundingClientRect()
+                          const scaleX = img.naturalWidth / rect.width
+                          const scaleY = img.naturalHeight / rect.height
+                          const clickX = Math.round((e.clientX - rect.left) * scaleX)
+                          const clickY = Math.round((e.clientY - rect.top) * scaleY)
+                          mwFloodFill(clickX, clickY)
+                        }}
+                      />
+                    )}
+                    {/* Pivot overlay (not during tool use) */}
+                    {!['ai-edit', 'magic-wand', 'rotate'].includes(activeTool) && (() => {
+                      const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
+                      const layer = getLayerForAsset(asset)
+                      const pivot = layer?.pivot || [0.5, 0.5]
                       return (
                         <div
                           className="absolute inset-0 cursor-crosshair"
                           onClick={(e) => {
                             const img = previewImgRef.current
-                            if (!img) return
+                            if (!img || !asset) return
                             const rect = img.getBoundingClientRect()
                             const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
                             const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
-                            updateLayer(layer.id, { pivot: [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000] })
+                            const pivotVal: [number, number] = [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000]
+                            if (layer) {
+                              updateLayer(layer.id, { pivot: pivotVal })
+                            } else if (config) {
+                              // Auto-add as layer so pivot can be stored
+                              const maxZ = Math.max(0, ...config.layers.map(l => l.z))
+                              const newLayer: Layer = {
+                                id: asset.replace(/\.[^.]+$/, ''),
+                                asset,
+                                x: 100, y: 100, width: 150, height: 200,
+                                z: maxZ + 1, visible: true, locked: false, role: 'prop',
+                                pivot: pivotVal,
+                              }
+                              setConfig({ ...config, layers: [...config.layers, newLayer] })
+                              setDirty(true)
+                            }
                           }}
                         >
                           <div
@@ -803,6 +1208,66 @@ export default function ScenesPage() {
                   </div>
                 )}
               </div>
+
+              {/* ── Rotate inline controls ── */}
+              {activeTool === 'rotate' && (
+                <div className="flex flex-col items-center gap-2 mt-2 w-full max-w-md">
+                  <div className="flex items-center gap-3 w-full">
+                    <RotateCcw
+                      className="w-3.5 h-3.5 text-white/30 cursor-pointer hover:text-white/60 transition-colors shrink-0"
+                      onClick={() => setRotateAngle(a => Math.max(-180, a - 1))}
+                    />
+                    <input
+                      type="range"
+                      min={-180}
+                      max={180}
+                      value={rotateAngle}
+                      onChange={e => setRotateAngle(Number(e.target.value))}
+                      className="flex-1 h-1 accent-teal-400"
+                    />
+                    <RotateCw
+                      className="w-3.5 h-3.5 text-white/30 cursor-pointer hover:text-white/60 transition-colors shrink-0"
+                      onClick={() => setRotateAngle(a => Math.min(180, a + 1))}
+                    />
+                    <span className="text-xs text-white/50 font-mono w-10 text-right shrink-0">{rotateAngle}°</span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {[-90, -45, 0, 45, 90, 180].map(a => (
+                      <button
+                        key={a}
+                        onClick={() => setRotateAngle(a)}
+                        className={`px-2 py-1 rounded text-[10px] font-medium border transition-colors
+                          ${rotateAngle === a
+                            ? 'bg-teal-500/20 border-teal-400/30 text-teal-300'
+                            : 'bg-white/[0.04] border-white/[0.08] text-white/40 hover:text-white/60'}`}
+                      >
+                        {a === 0 ? 'Reset' : `${a}°`}
+                      </button>
+                    ))}
+                  </div>
+                  {rotateAngle !== 0 && (
+                    <div className="flex gap-2 mt-1">
+                      <button
+                        onClick={() => saveRotate(false)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                                   bg-blue-500/20 text-blue-300 border border-blue-400/20
+                                   hover:bg-blue-500/30 transition-colors"
+                      >
+                        <Save className="w-3 h-3" /> Save
+                      </button>
+                      <button
+                        onClick={() => saveRotate(true)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
+                                   bg-green-500/20 text-green-300 border border-green-400/20
+                                   hover:bg-green-500/30 transition-colors"
+                      >
+                        <Plus className="w-3 h-3" /> Save as New
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="text-center">
                 <div className="text-xs text-white/30">
                   {activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset}
@@ -810,17 +1275,16 @@ export default function ScenesPage() {
                 {activeTool !== 'crop' && (() => {
                   const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
                   const layer = asset ? getLayerForAsset(asset) : undefined
-                  if (!layer) return null
-                  const pivot = layer.pivot || [0.5, 0.5]
-                  const isDefault = !layer.pivot
+                  const pivot = layer?.pivot || [0.5, 0.5]
+                  const isDefault = !layer?.pivot
                   return (
                     <div className="text-[10px] text-white/20 mt-1 font-mono flex items-center justify-center gap-2">
                       <Crosshair className="w-3 h-3 text-yellow-400/50" />
                       <span className={isDefault ? 'text-white/10' : ''}>
                         {pivot[0].toFixed(2)}, {pivot[1].toFixed(2)}
-                        {isDefault && ' (default)'}
+                        {isDefault && !layer ? ' (click to set)' : isDefault ? ' (default)' : ''}
                       </span>
-                      {layer.role === 'head' && layer.asset !== asset && (
+                      {layer?.role === 'head' && layer.asset !== asset && (
                         <span className="text-amber-400/30">via {layer.id}</span>
                       )}
                     </div>
@@ -1071,6 +1535,60 @@ export default function ScenesPage() {
                   Crop
                 </button>
               </div>
+              <div className="flex gap-2 mt-1">
+                <button
+                  onClick={() => {
+                    setActiveTool(activeTool === 'ai-edit' ? 'none' : 'ai-edit')
+                    setBgResults([]); setBgSelected(null); setBgHovered(null)
+                    setCrop(undefined); setCroppedDataUrl(null)
+                    setMwResult(null); setRotateAngle(0)
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                             border transition-colors
+                             ${activeTool === 'ai-edit'
+                               ? 'bg-purple-500/20 border-purple-400/30 text-purple-300'
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  AI Edit
+                </button>
+                <button
+                  onClick={() => {
+                    setActiveTool(activeTool === 'magic-wand' ? 'none' : 'magic-wand')
+                    setBgResults([]); setBgSelected(null); setBgHovered(null)
+                    setCrop(undefined); setCroppedDataUrl(null)
+                    setMwResult(null)
+                    setAiEditResults([]); setAiEditSelected(null)
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                             border transition-colors
+                             ${activeTool === 'magic-wand'
+                               ? 'bg-amber-500/20 border-amber-400/30 text-amber-300'
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  Wand
+                </button>
+              </div>
+              <div className="flex gap-2 mt-1">
+                <button
+                  onClick={() => {
+                    setActiveTool(activeTool === 'rotate' ? 'none' : 'rotate')
+                    setBgResults([]); setBgSelected(null); setBgHovered(null)
+                    setCrop(undefined); setCroppedDataUrl(null)
+                    setMwResult(null); setRotateAngle(0)
+                    setAiEditResults([]); setAiEditSelected(null)
+                  }}
+                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                             border transition-colors
+                             ${activeTool === 'rotate'
+                               ? 'bg-teal-500/20 border-teal-400/30 text-teal-300'
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  Rotate
+                </button>
+              </div>
             </div>
 
             {/* ── BG Removal panel ── */}
@@ -1288,6 +1806,257 @@ export default function ScenesPage() {
                     </div>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* ── AI Edit panel ── */}
+            {activeTool === 'ai-edit' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                  <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">AI Edit</div>
+
+                  {/* Prompt presets */}
+                  <div className="space-y-1">
+                    <div className="text-[10px] text-white/30">Quick presets:</div>
+                    <div className="flex flex-wrap gap-1">
+                      {PROMPT_PRESETS.map(p => (
+                        <button
+                          key={p.label}
+                          onClick={() => setAiEditPrompt(p.prompt)}
+                          className="text-[10px] px-2 py-1 rounded-md bg-white/[0.04] border border-white/[0.08] text-white/50
+                                     hover:text-white/70 hover:bg-white/[0.08] transition-colors"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Prompt input */}
+                  <textarea
+                    value={aiEditPrompt}
+                    onChange={e => setAiEditPrompt(e.target.value)}
+                    placeholder="Describe the edit..."
+                    rows={3}
+                    className="w-full bg-white/[0.04] border border-white/[0.08] rounded-md px-2.5 py-2 text-xs text-white/80
+                               placeholder:text-white/25 focus:outline-none focus:border-purple-400/40 resize-none"
+                  />
+
+                  {/* Model selection */}
+                  <div className="space-y-2">
+                    <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Models</div>
+                    {EDIT_MODELS.map(m => (
+                      <label key={m.id} className="flex items-center gap-2 text-xs text-white/60 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={aiEditModels.includes(m.id)}
+                          onChange={e => {
+                            setAiEditModels(prev => {
+                              const next = e.target.checked ? [...prev, m.id] : prev.filter(id => id !== m.id)
+                              if (next.length > 0) localStorage.setItem('muppet-ai-edit-models', JSON.stringify(next))
+                              return next
+                            })
+                          }}
+                          className="rounded border-white/20 bg-white/5 text-purple-400 focus:ring-0 focus:ring-offset-0"
+                        />
+                        <span>{m.name}</span>
+                        <span className="text-white/20 ml-auto">{m.speed}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Run button */}
+                  <button
+                    onClick={runAiEdit}
+                    disabled={aiEditRunning || aiEditModels.length === 0 || !aiEditPrompt.trim()}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                               bg-purple-500/20 text-purple-300 border border-purple-400/20
+                               hover:bg-purple-500/30 transition-colors
+                               disabled:opacity-40 disabled:cursor-default"
+                  >
+                    {aiEditRunning ? (
+                      <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Editing...</>
+                    ) : (
+                      <><Sparkles className="w-3.5 h-3.5" /> Run AI Edit</>
+                    )}
+                  </button>
+
+                  {/* Error */}
+                  {aiEditError && (
+                    <div className="text-xs text-red-400/70 bg-red-500/10 border border-red-400/20 rounded-md p-2">
+                      {aiEditError}
+                    </div>
+                  )}
+
+                  {/* Results */}
+                  {aiEditResults.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Results</div>
+                      <div className="grid grid-cols-1 gap-2">
+                        {aiEditResults.map((result, i) => {
+                          const modelInfo = EDIT_MODELS.find(m => m.id === result.model)
+                          return (
+                            <div
+                              key={i}
+                              onClick={() => !result.error && !result.loading && setAiEditSelected(i)}
+                              onMouseEnter={() => !result.error && result.imageBytes && setAiEditHovered(i)}
+                              onMouseLeave={() => setAiEditHovered(null)}
+                              className={`rounded-lg border overflow-hidden cursor-pointer transition-all
+                                ${aiEditSelected === i
+                                  ? 'border-purple-400/50 bg-purple-500/10 ring-1 ring-purple-400/20'
+                                  : 'border-white/[0.08] bg-white/[0.02] hover:border-white/[0.15]'}
+                                ${result.error ? 'opacity-50 cursor-default' : ''}`}
+                            >
+                              {result.error ? (
+                                <div className="p-3 text-xs text-red-400/70">
+                                  <div className="font-medium">{modelInfo?.name}</div>
+                                  <div className="text-[10px] mt-1">{result.error}</div>
+                                </div>
+                              ) : result.loading ? (
+                                <div className="aspect-square flex flex-col items-center justify-center bg-white/[0.02]">
+                                  <Loader2 className="w-5 h-5 animate-spin text-white/20 mb-1" />
+                                  <span className="text-[10px] text-white/30">{modelInfo?.name}</span>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="bg-neutral-900 relative">
+                                    <img
+                                      src={`data:image/png;base64,${result.imageBytes}`}
+                                      alt={`${modelInfo?.name} result`}
+                                      className="relative w-full object-contain"
+                                    />
+                                    {aiEditSelected === i && (
+                                      <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-purple-500 flex items-center justify-center">
+                                        <Check className="w-3 h-3 text-white" />
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="px-2 py-1.5 flex items-center justify-between">
+                                    <span className="text-[11px] text-white/60 font-medium">{modelInfo?.name}</span>
+                                    {result.time && (
+                                      <span className="text-[10px] text-white/25">{result.time.toFixed(1)}s</span>
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Save buttons */}
+                {aiEditSelected !== null && (
+                  <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
+                    <button
+                      onClick={() => saveAiEdit(false)}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-blue-500/20 text-blue-300 border border-blue-400/20
+                                 hover:bg-blue-500/30 transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" /> Save (Overwrite)
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => saveAiEdit(true)}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                   bg-green-500/20 text-green-300 border border-green-400/20
+                                   hover:bg-green-500/30 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Save as New
+                      </button>
+                      <button
+                        onClick={() => { setAiEditResults([]); setAiEditSelected(null); setAiEditHovered(null) }}
+                        className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
+                                   bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                   hover:bg-white/[0.08] transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ── Magic Wand panel ── */}
+            {activeTool === 'magic-wand' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                  <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Magic Wand</div>
+                  <p className="text-[11px] text-white/40">
+                    Click on a color in the image to select and remove it (make transparent). Great for removing white fills, solid backgrounds, etc.
+                  </p>
+
+                  {/* Tolerance */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-white/30">Tolerance:</span>
+                    <input
+                      type="range"
+                      min={5}
+                      max={80}
+                      value={mwTolerance}
+                      onChange={e => setMwTolerance(Number(e.target.value))}
+                      className="flex-1 h-1 accent-amber-400"
+                    />
+                    <span className="text-[10px] text-white/40 w-6 text-right">{mwTolerance}</span>
+                  </div>
+
+                  {mwResult && (
+                    <button
+                      onClick={() => setMwResult(null)}
+                      className="text-[10px] text-white/30 hover:text-white/50 underline"
+                    >
+                      Undo / try again
+                    </button>
+                  )}
+                </div>
+
+                {/* Save buttons */}
+                {mwResult && (
+                  <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
+                    <button
+                      onClick={() => saveMagicWand(false)}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-blue-500/20 text-blue-300 border border-blue-400/20
+                                 hover:bg-blue-500/30 transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" /> Save (Overwrite)
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => saveMagicWand(true)}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                   bg-green-500/20 text-green-300 border border-green-400/20
+                                   hover:bg-green-500/30 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Save as New
+                      </button>
+                      <button
+                        onClick={() => setMwResult(null)}
+                        className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
+                                   bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                   hover:bg-white/[0.08] transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* ── Rotate panel (controls are inline with preview) ── */}
+            {activeTool === 'rotate' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                  <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Rotate</div>
+                  <p className="text-[10px] text-white/30">
+                    Use the slider below the preview to rotate. Click a preset angle or drag the slider for fine control.
+                  </p>
+                </div>
               </div>
             )}
           </div>
