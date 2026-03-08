@@ -4,9 +4,10 @@
     "width": 960,
     "height": 540
   },
-  "layers": [
+  "nodes": [
     {
-      "id": "bg",
+      "id": "background",
+      "type": "part",
       "asset": "cat-scene-bg.png",
       "x": 0,
       "y": 0,
@@ -15,156 +16,251 @@
       "z": 0,
       "visible": true,
       "locked": true,
-      "role": "background"
+      "states": {
+        "scene": {
+          "default": {},
+          "lights-off": {
+            "background": {
+              "asset": "cat-bg-light-off.png"
+            }
+          }
+        }
+      }
     },
     {
-      "id": "tail",
-      "asset": "cat-tail.png",
-      "x": 437,
-      "y": 364,
-      "width": 68,
-      "height": 81,
-      "z": 1,
+      "id": "cat",
+      "type": "group",
       "visible": true,
       "locked": false,
-      "role": "character",
-      "pivot": [
-        0.13,
-        0.134
+      "children": [
+        {
+          "id": "tail",
+          "type": "part",
+          "asset": "cat-tail.png",
+          "x": 437,
+          "y": 364,
+          "width": 68,
+          "height": 81,
+          "z": 1,
+          "visible": true,
+          "locked": false,
+          "pivot": [
+            0.13,
+            0.134
+          ]
+        },
+        {
+          "id": "legs",
+          "type": "part",
+          "asset": "cat-legs.png",
+          "x": 380,
+          "y": 380,
+          "width": 108,
+          "height": 128,
+          "z": 2,
+          "visible": true,
+          "locked": false,
+          "pivot": [
+            0.526,
+            0.046
+          ]
+        },
+        {
+          "id": "body",
+          "type": "part",
+          "asset": "cat-body-update.png",
+          "x": 396,
+          "y": 255,
+          "width": 84,
+          "height": 148,
+          "z": 3,
+          "visible": true,
+          "locked": false,
+          "pivot": [
+            0.496,
+            0.698
+          ]
+        },
+        {
+          "id": "head",
+          "type": "group",
+          "visible": true,
+          "locked": false,
+          "children": [
+            {
+              "id": "face",
+              "type": "part",
+              "asset": "cat-head-edited.png",
+              "x": 379,
+              "y": 180,
+              "width": 113,
+              "height": 94,
+              "z": 5,
+              "visible": true,
+              "locked": false,
+              "pivot": [
+                0.549,
+                0.871
+              ]
+            },
+            {
+              "id": "eyes-bg",
+              "type": "part",
+              "asset": "eyes-fill.png",
+              "x": 416,
+              "y": 222,
+              "width": 36,
+              "height": 20,
+              "z": 4,
+              "visible": true,
+              "locked": false
+            },
+            {
+              "id": "pupils",
+              "type": "part",
+              "asset": "head-pupils.png",
+              "x": 424,
+              "y": 226,
+              "width": 27,
+              "height": 11,
+              "z": 6,
+              "visible": true,
+              "locked": false
+            },
+            {
+              "id": "brow-left",
+              "type": "part",
+              "asset": "eye-brow-left.png",
+              "x": 415,
+              "y": 220,
+              "width": 12,
+              "height": 10,
+              "z": 8,
+              "visible": true,
+              "locked": false
+            },
+            {
+              "id": "brow-right",
+              "type": "part",
+              "asset": "eye-brow-right.png",
+              "x": 443,
+              "y": 219,
+              "width": 11,
+              "height": 7,
+              "z": 9,
+              "visible": true,
+              "locked": false
+            }
+          ],
+          "states": {
+            "expression": {
+              "neutral": {},
+              "happy": {
+                "face": {
+                  "asset": "cat-head-happy.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "angry": {
+                "face": {
+                  "asset": "cat-head-angry.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "bored": {
+                "face": {
+                  "asset": "cat-head-bored.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "surprised": {
+                "face": {
+                  "asset": "head-surprised.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "smug": {
+                "face": {
+                  "asset": "head-half-closed-eyes.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "content": {
+                "face": {
+                  "asset": "head-closed-eyes.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              }
+            },
+            "gaze": {
+              "center": {},
+              "up": {
+                "face": {
+                  "asset": "head-look-up.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "down": {
+                "face": {
+                  "asset": "head-look-down.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "right": {
+                "face": {
+                  "asset": "head-right.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              }
+            },
+            "mouth": {
+              "closed": {},
+              "D": {
+                "face": {
+                  "asset": "head-mouth-D.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "E": {
+                "face": {
+                  "asset": "head-mouth-E.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              },
+              "H": {
+                "face": {
+                  "asset": "head-mouth-H.png"
+                },
+                "_rest": {
+                  "visible": false
+                }
+              }
+            }
+          }
+        }
       ]
-    },
-    {
-      "id": "legs",
-      "asset": "cat-legs.png",
-      "x": 380,
-      "y": 380,
-      "width": 108,
-      "height": 128,
-      "z": 2,
-      "visible": true,
-      "locked": false,
-      "role": "character",
-      "pivot": [
-        0.526,
-        0.046
-      ]
-    },
-    {
-      "id": "body",
-      "asset": "cat-body-update.png",
-      "x": 396,
-      "y": 255,
-      "width": 84,
-      "height": 148,
-      "z": 3,
-      "visible": true,
-      "locked": false,
-      "role": "character",
-      "pivot": [
-        0.496,
-        0.698
-      ]
-    },
-    {
-      "id": "head",
-      "asset": "cat-head.png",
-      "x": 379,
-      "y": 180,
-      "width": 113,
-      "height": 94,
-      "z": 4,
-      "visible": true,
-      "locked": false,
-      "role": "head",
-      "pivot": [
-        0.549,
-        0.871
-      ]
-    },
-    {
-      "id": "cat-head-edited",
-      "asset": "cat-head-edited.png",
-      "x": 148,
-      "y": 144,
-      "width": 113,
-      "height": 94,
-      "z": 8,
-      "visible": true,
-      "locked": false,
-      "role": "prop",
-      "pivot": [
-        0.54,
-        0.902
-      ]
-    },
-    {
-      "id": "head-pupils",
-      "asset": "head-pupils.png",
-      "x": 193,
-      "y": 190,
-      "width": 27,
-      "height": 11,
-      "z": 7,
-      "visible": true,
-      "locked": false,
-      "role": "prop"
-    },
-    {
-      "id": "eye-brow-left",
-      "asset": "eye-brow-left.png",
-      "x": 184,
-      "y": 184,
-      "width": 12,
-      "height": 10,
-      "z": 9,
-      "visible": true,
-      "locked": false,
-      "role": "prop"
-    },
-    {
-      "id": "eye-brow-right",
-      "asset": "eye-brow-right.png",
-      "x": 212,
-      "y": 183,
-      "width": 11,
-      "height": 7,
-      "z": 10,
-      "visible": true,
-      "locked": false,
-      "role": "prop"
-    },
-    {
-      "id": "eyes-fill",
-      "asset": "eyes-fill.png",
-      "x": 185,
-      "y": 186,
-      "width": 36,
-      "height": 20,
-      "z": 6,
-      "visible": true,
-      "locked": false,
-      "role": "prop"
     }
-  ],
-  "headVariants": {
-    "neutral": "cat-head.png",
-    "happy": "cat-head-happy.png",
-    "angry": "cat-head-angry.png",
-    "bored": "cat-head-bored.png",
-    "surprised": "head-surprised.png",
-    "smug": "head-half-closed-eyes.png",
-    "content": "head-closed-eyes.png",
-    "looking-up": "head-look-up.png",
-    "looking-down": "head-look-down.png",
-    "looking-right": "head-right.png"
-  },
-  "mouthVariants": {
-    "D": "head-mouth-D.png",
-    "E": "head-mouth-E.png",
-    "H": "head-mouth-H.png"
-  },
-  "bgVariants": {
-    "default": "cat-scene-bg.png",
-    "lights-off": "cat-bg-light-off.png"
-  }
+  ]
 }

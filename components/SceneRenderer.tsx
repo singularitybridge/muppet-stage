@@ -1,6 +1,7 @@
 'use client'
 
-import type { SceneConfig, SceneLayer, ScenePuppetState } from '@/lib/scene-types'
+import type { SceneConfig, ScenePuppetState, ActiveStates, ResolvedPart } from '@/lib/scene-types'
+import { flattenTree } from '@/lib/scene-utils'
 import { useSceneRig } from '@/lib/use-scene-rig'
 
 interface SceneRendererProps {
@@ -17,69 +18,74 @@ function pivotOrigin(pivot?: [number, number]): string {
 export default function SceneRenderer({ config, state, assetBase }: SceneRendererProps) {
   const rig = useSceneRig(state)
 
-  // Resolve head asset: mouth shape > emotion > default
-  const headAsset = state.mouthShape && config.mouthVariants[state.mouthShape]
-    ? config.mouthVariants[state.mouthShape]
-    : config.headVariants[state.emotion] || config.headVariants['neutral'] || 'cat-head.png'
+  // Build active states from puppet state
+  const activeStates: ActiveStates = {}
 
-  // Resolve background variant
-  const bgAsset = state.bgVariant && config.bgVariants?.[state.bgVariant]
-    ? config.bgVariants[state.bgVariant]
-    : undefined
+  // Map emotion → expression state on cat.head
+  if (state.emotion && state.emotion !== 'neutral') {
+    if (!activeStates['cat.head']) activeStates['cat.head'] = {}
+    activeStates['cat.head'].expression = state.emotion
+  }
 
-  // Find rig anchor layers
-  const bodyLayer = config.layers.find(l => l.id === 'body' && l.role === 'character')
-  const legsLayer = config.layers.find(l => l.id === 'legs' && l.role === 'character')
+  // Map mouth shape → mouth state on cat.head
+  if (state.mouthShape) {
+    if (!activeStates['cat.head']) activeStates['cat.head'] = {}
+    activeStates['cat.head'].mouth = state.mouthShape
+  }
 
-  // No body/legs → flat render (generic scenes without rig)
-  if (!bodyLayer || !legsLayer) {
-    return <FlatRender config={config} state={state} assetBase={assetBase} headAsset={headAsset} bgAsset={bgAsset} />
+  // Map background variant
+  if (state.bgVariant && state.bgVariant !== 'default') {
+    activeStates['background'] = { scene: state.bgVariant }
+  }
+
+  // Flatten tree with active states applied
+  const parts = flattenTree(config, activeStates)
+
+  // Find body and legs parts for rig anchoring
+  const bodyPart = parts.find(p => p.id === 'body')
+  const legsPart = parts.find(p => p.id === 'legs')
+
+  if (!bodyPart || !legsPart) {
+    return <FlatRender parts={parts} state={state} assetBase={assetBase} canvasW={config.canvas.width} canvasH={config.canvas.height} />
   }
 
   // Body pivot in canvas coordinates → rig rotation center
-  const bp = bodyLayer.pivot || [0.5, 0.5]
-  const pivotX = bodyLayer.x + bodyLayer.width * bp[0]
-  const pivotY = bodyLayer.y + bodyLayer.height * bp[1]
+  const bp = bodyPart.pivot || [0.5, 0.5]
+  const pivotX = bodyPart.x + bodyPart.width * bp[0]
+  const pivotY = bodyPart.y + bodyPart.height * bp[1]
 
-  // Categorize visible layers
-  const sorted = [...config.layers].filter(l => l.visible).sort((a, b) => a.z - b.z)
-  const bgLayers: SceneLayer[] = []
-  const behindLegs: SceneLayer[] = []
-  const aboveLegs: SceneLayer[] = []
+  // Categorize visible parts
+  const bgParts: ResolvedPart[] = []
+  const behindLegs: ResolvedPart[] = []
+  const aboveLegs: ResolvedPart[] = []
 
-  for (const layer of sorted) {
-    if (layer.role === 'background') bgLayers.push(layer)
-    else if (layer.id === 'legs') { /* rendered separately */ }
-    else if (layer.z < legsLayer.z) behindLegs.push(layer)
-    else aboveLegs.push(layer)
+  for (const part of parts) {
+    if (!part.visible) continue
+    if (part.path === 'background') bgParts.push(part)
+    else if (part.id === 'legs') { /* rendered separately */ }
+    else if (part.z < legsPart.z) behindLegs.push(part)
+    else aboveLegs.push(part)
   }
 
-  function assetFor(layer: SceneLayer): string {
-    if (layer.role === 'head') return headAsset
-    if (layer.role === 'background' && bgAsset) return bgAsset
-    return layer.asset
-  }
-
-  // Per-part rig transform (additive to wrapper)
-  function partTransform(layer: SceneLayer): string {
-    if (layer.role === 'head') return rig.head
-    if (layer.id === 'tail') return rig.tail
-    if (layer.id === 'body') return rig.bodyImg
+  // Per-part rig transform
+  function partTransform(part: ResolvedPart): string {
+    if (part.id === 'face' || part.parentPath === 'cat.head') return rig.head
+    if (part.id === 'tail') return rig.tail
+    if (part.id === 'body') return rig.bodyImg
     return ''
   }
 
   // Render a rig group: wrapper with body-sway, children with own transforms
-  function renderRigGroup(layers: SceneLayer[], groupZ: number) {
-    if (layers.length === 0) return null
+  function renderRigGroup(groupParts: ResolvedPart[], groupZ: number) {
+    if (groupParts.length === 0) return null
 
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-    for (const l of layers) {
-      minX = Math.min(minX, l.x); minY = Math.min(minY, l.y)
-      maxX = Math.max(maxX, l.x + l.width); maxY = Math.max(maxY, l.y + l.height)
+    for (const p of groupParts) {
+      minX = Math.min(minX, p.x); minY = Math.min(minY, p.y)
+      maxX = Math.max(maxX, p.x + p.width); maxY = Math.max(maxY, p.y + p.height)
     }
     const w = maxX - minX, h = maxY - minY
 
-    // Body pivot relative to this wrapper → transform-origin
     const ox = (pivotX - minX) / w * 100
     const oy = (pivotY - minY) / h * 100
 
@@ -97,22 +103,22 @@ export default function SceneRenderer({ config, state, assetBase }: SceneRendere
           willChange: 'transform',
         }}
       >
-        {layers.map(layer => (
+        {groupParts.map(part => (
           <img
-            key={layer.id}
-            src={`${assetBase}/${assetFor(layer)}`}
-            alt={layer.id}
+            key={part.path}
+            src={`${assetBase}/${part.asset}`}
+            alt={part.id}
             draggable={false}
             style={{
               position: 'absolute',
-              left: layer.x - minX,
-              top: layer.y - minY,
-              width: layer.width,
-              height: layer.height,
-              zIndex: layer.z,
+              left: part.x - minX,
+              top: part.y - minY,
+              width: part.width,
+              height: part.height,
+              zIndex: part.z,
               pointerEvents: 'none',
-              transformOrigin: pivotOrigin(layer.pivot),
-              transform: partTransform(layer),
+              transformOrigin: pivotOrigin(part.pivot),
+              transform: partTransform(part),
               willChange: 'transform',
             }}
           />
@@ -127,75 +133,71 @@ export default function SceneRenderer({ config, state, assetBase }: SceneRendere
       style={{ width: config.canvas.width, height: config.canvas.height }}
     >
       {/* Background */}
-      {bgLayers.map(layer => (
+      {bgParts.map(part => (
         <img
-          key={layer.id}
-          src={`${assetBase}/${assetFor(layer)}`}
-          alt={layer.id}
+          key={part.path}
+          src={`${assetBase}/${part.asset}`}
+          alt={part.id}
           draggable={false}
           style={{
             position: 'absolute',
-            left: layer.x, top: layer.y,
-            width: layer.width, height: layer.height,
-            zIndex: layer.z, pointerEvents: 'none',
+            left: part.x, top: part.y,
+            width: part.width, height: part.height,
+            zIndex: part.z, pointerEvents: 'none',
           }}
         />
       ))}
 
-      {/* Behind-legs rig group (tail) — inherits body sway */}
-      {behindLegs.length > 0 && renderRigGroup(behindLegs, Math.min(...behindLegs.map(l => l.z)))}
+      {/* Behind-legs rig group (tail) */}
+      {behindLegs.length > 0 && renderRigGroup(behindLegs, Math.min(...behindLegs.map(p => p.z)))}
 
       {/* Legs — grounded, independent of rig sway */}
       <img
-        src={`${assetBase}/${legsLayer.asset}`}
+        src={`${assetBase}/${legsPart.asset}`}
         alt="legs"
         draggable={false}
         style={{
           position: 'absolute',
-          left: legsLayer.x + state.x,
-          top: legsLayer.y,
-          width: legsLayer.width,
-          height: legsLayer.height,
-          zIndex: legsLayer.z,
+          left: legsPart.x + state.x,
+          top: legsPart.y,
+          width: legsPart.width,
+          height: legsPart.height,
+          zIndex: legsPart.z,
           pointerEvents: 'none',
-          transformOrigin: pivotOrigin(legsLayer.pivot),
+          transformOrigin: pivotOrigin(legsPart.pivot),
           transform: rig.legs,
           willChange: 'transform',
         }}
       />
 
-      {/* Body + head rig group — inherits body sway */}
-      {aboveLegs.length > 0 && renderRigGroup(aboveLegs, Math.min(...aboveLegs.map(l => l.z)))}
+      {/* Body + head rig group */}
+      {aboveLegs.length > 0 && renderRigGroup(aboveLegs, Math.min(...aboveLegs.map(p => p.z)))}
     </div>
   )
 }
 
 // Flat fallback for scenes without body/legs rig
-function FlatRender({ config, state, assetBase, headAsset, bgAsset }: {
-  config: SceneConfig; state: ScenePuppetState; assetBase: string; headAsset: string; bgAsset?: string
+function FlatRender({ parts, state, assetBase, canvasW, canvasH }: {
+  parts: ResolvedPart[]; state: ScenePuppetState; assetBase: string; canvasW: number; canvasH: number
 }) {
-  const sorted = [...config.layers].sort((a, b) => a.z - b.z)
   return (
-    <div className="relative overflow-hidden" style={{ width: config.canvas.width, height: config.canvas.height }}>
-      {sorted.map(layer => {
-        if (!layer.visible) return null
-        let asset = layer.asset
-        if (layer.role === 'head') asset = headAsset
-        if (layer.role === 'background' && bgAsset) asset = bgAsset
-        const isChar = layer.role === 'character' || layer.role === 'head'
+    <div className="relative overflow-hidden" style={{ width: canvasW, height: canvasH }}>
+      {parts.map(part => {
+        if (!part.visible) return null
+        const isCatPart = part.path.startsWith('cat.')
         return (
           <img
-            key={layer.id}
-            src={`${assetBase}/${asset}`}
-            alt={layer.id}
+            key={part.path}
+            src={`${assetBase}/${part.asset}`}
+            alt={part.id}
             draggable={false}
             style={{
               position: 'absolute',
-              left: layer.x + (isChar ? state.x : 0),
-              top: layer.y,
-              width: layer.width, height: layer.height,
-              zIndex: layer.z, pointerEvents: 'none',
-              transformOrigin: pivotOrigin(layer.pivot),
+              left: part.x + (isCatPart ? state.x : 0),
+              top: part.y,
+              width: part.width, height: part.height,
+              zIndex: part.z, pointerEvents: 'none',
+              transformOrigin: pivotOrigin(part.pivot),
             }}
           />
         )

@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactCrop, { type Crop } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import {
-  ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, GripVertical, Image, Layers, Loader2,
-  Lock, Minus, Move, Paintbrush, Pencil, Pipette, Plus, RotateCcw, RotateCw, Save, Scissors, Search, Sparkles, Trash2, Unlock, Wand2, X,
+  ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, Image, Layers, Loader2,
+  Lock, Minus, Moon, Move, Pencil, Pipette, Plus, RotateCcw, RotateCw, Save, Scissors, Search, Sparkles, Sun, Trash2, Unlock, Wand2, X,
 } from 'lucide-react'
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
 import { imageToDataUrl } from '@/lib/region-clear'
@@ -16,31 +16,8 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
-
-// ─── Types ───────────────────────────────────────────────────────────────────
-
-interface Layer {
-  id: string
-  asset: string
-  x: number
-  y: number
-  width: number
-  height: number
-  z: number
-  visible: boolean
-  locked: boolean
-  role: string
-  pivot?: [number, number] // normalized [0-1, 0-1] within the layer
-}
-
-interface SceneConfig {
-  name: string
-  canvas: { width: number; height: number }
-  layers: Layer[]
-  headVariants?: Record<string, string>
-  mouthVariants?: Record<string, string>
-  bgVariants?: Record<string, string>
-}
+import type { SceneConfig, PartNode, ActiveStates } from '@/lib/scene-types'
+import { flattenTree, getNodeEntries, findNodeByPath, updateNodeAtPath, patchPartAtPath, removeNodeAtPath, addNodeAtPath, getStatesForPath, getStateAssets } from '@/lib/scene-utils'
 
 type Mode = 'assets' | 'compose'
 type Tool = 'none' | 'bg-removal' | 'crop' | 'ai-edit' | 'magic-wand' | 'rotate' | 'color-fill'
@@ -62,11 +39,22 @@ export default function ScenesPage() {
   const [config, setConfig] = useState<SceneConfig | null>(null)
   const [assets, setAssets] = useState<string[]>([])
   const [mode, setMode] = useState<Mode>('compose')
-  const [selectedLayer, setSelectedLayer] = useState<string | null>(null)
+  const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [cacheBust, setCacheBust] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [previewAsset, setPreviewAsset] = useState<string | null>(null)
+
+  // Theme
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark')
+  useEffect(() => {
+    const saved = localStorage.getItem('muppet-theme') as 'dark' | 'light' | null
+    if (saved) setTheme(saved)
+  }, [])
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    localStorage.setItem('muppet-theme', theme)
+  }, [theme])
 
   // Drag state
   const [dragging, setDragging] = useState<string | null>(null)
@@ -132,9 +120,9 @@ export default function ScenesPage() {
   const previewContainerRef = useRef<HTMLDivElement>(null)
   const previewLockedSize = useRef<{ w: number; h: number } | null>(null)
 
-  // Head/mouth preview state (for live preview on canvas)
-  const [previewHead, setPreviewHead] = useState<string | null>(null)
-  const [previewMouth, setPreviewMouth] = useState<string | null>(null)
+  // State system (replaces head/mouth preview)
+  const [activeStates, setActiveStates] = useState<ActiveStates>({})
+  const [hoverState, setHoverState] = useState<{ ownerPath: string; group: string; state: string } | null>(null)
 
   // Asset hover preview
   const [hoveredAsset, setHoveredAsset] = useState<string | null>(null)
@@ -235,25 +223,19 @@ export default function ScenesPage() {
     }
   }
 
-  // Update a layer
-  const updateLayer = useCallback((id: string, patch: Partial<Layer>) => {
-    setConfig(prev => {
-      if (!prev) return prev
-      return {
-        ...prev,
-        layers: prev.layers.map(l => l.id === id ? { ...l, ...patch } : l),
-      }
-    })
+  // Update a part node
+  const updatePart = useCallback((path: string, patch: Partial<PartNode>) => {
+    setConfig(prev => prev ? { ...prev, nodes: patchPartAtPath(prev.nodes, path, patch) } : prev)
     setDirty(true)
   }, [])
 
-  // Remove layer
-  function removeLayer(id: string) {
+  // Remove node
+  function removeNode(path: string) {
     setConfig(prev => {
       if (!prev) return prev
-      return { ...prev, layers: prev.layers.filter(l => l.id !== id) }
+      return { ...prev, nodes: removeNodeAtPath(prev.nodes, path) }
     })
-    if (selectedLayer === id) setSelectedLayer(null)
+    if (selectedPath === path) setSelectedPath(null)
     setDirty(true)
   }
 
@@ -261,7 +243,7 @@ export default function ScenesPage() {
   // Fixed pixel-to-canvas scale (derived from head: 405px → 113 canvas units)
   const ASSET_SCALE = 0.28
 
-  async function addAssetAsLayer(asset: string) {
+  async function addAssetAsPart(asset: string) {
     if (!config) return
     const img = new window.Image()
     img.src = `/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
@@ -272,8 +254,10 @@ export default function ScenesPage() {
     const canvasW = config.canvas.width
     const canvasH = config.canvas.height
 
-    const maxZ = Math.max(0, ...config.layers.map(l => l.z))
-    const newLayer: Layer = {
+    const resolvedParts = flattenTree(config, activeStates, hoverState)
+    const maxZ = Math.max(0, ...resolvedParts.map(p => p.z))
+    const newPart: PartNode = {
+      type: 'part',
       id: asset.replace(/\.[^.]+$/, ''),
       asset,
       x: Math.round((canvasW - w) / 2),
@@ -283,9 +267,8 @@ export default function ScenesPage() {
       z: maxZ + 1,
       visible: true,
       locked: false,
-      role: 'prop',
     }
-    setConfig({ ...config, layers: [...config.layers, newLayer] })
+    setConfig({ ...config, nodes: addNodeAtPath(config.nodes, '', newPart) })
     setDirty(true)
   }
 
@@ -354,39 +337,40 @@ export default function ScenesPage() {
   }
 
   // Canvas drag handlers
-  function handleCanvasMouseDown(layerId: string, e: React.MouseEvent) {
-    const layer = config?.layers.find(l => l.id === layerId)
-    if (!layer || layer.locked) return
+  function handleCanvasMouseDown(path: string, e: React.MouseEvent) {
+    if (!config) return
+    const node = findNodeByPath(config.nodes, path)
+    if (!node || node.type !== 'part' || node.locked) return
     e.preventDefault()
-    setSelectedLayer(layerId)
+    setSelectedPath(path)
 
     const rect = canvasRef.current?.getBoundingClientRect()
     if (!rect) return
     const scale = rect.width / (config?.canvas.width ?? 960)
 
-    // Alt+click: set pivot at click position within layer
+    // Alt+click: set pivot at click position within part
     if (e.altKey) {
       const clickX = (e.clientX - rect.left) / scale
       const clickY = (e.clientY - rect.top) / scale
-      const px = Math.max(0, Math.min(1, (clickX - layer.x) / layer.width))
-      const py = Math.max(0, Math.min(1, (clickY - layer.y) / layer.height))
-      updateLayer(layerId, { pivot: [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000] })
+      const px = Math.max(0, Math.min(1, (clickX - node.x) / node.width))
+      const py = Math.max(0, Math.min(1, (clickY - node.y) / node.height))
+      updatePart(path, { pivot: [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000] })
       return
     }
 
-    setDragging(layerId)
+    setDragging(path)
     dragOffset.current = {
-      x: (e.clientX - rect.left) / scale - layer.x,
-      y: (e.clientY - rect.top) / scale - layer.y,
+      x: (e.clientX - rect.left) / scale - node.x,
+      y: (e.clientY - rect.top) / scale - node.y,
     }
   }
 
   // Pivot drag handler
-  function handlePivotMouseDown(layerId: string, e: React.MouseEvent) {
+  function handlePivotMouseDown(path: string, e: React.MouseEvent) {
     e.stopPropagation()
     e.preventDefault()
     setDraggingPivot(true)
-    setDragging(layerId)
+    setDragging(path)
   }
 
   useEffect(() => {
@@ -396,19 +380,19 @@ export default function ScenesPage() {
       const rect = canvasRef.current?.getBoundingClientRect()
       if (!rect) return
       const scale = rect.width / (config?.canvas.width ?? 960)
-      const layer = config?.layers.find(l => l.id === dragging)
-      if (!layer) return
+      const node = config ? findNodeByPath(config.nodes, dragging!) : undefined
+      if (!node || node.type !== 'part') return
 
       if (draggingPivot) {
         const clickX = (e.clientX - rect.left) / scale
         const clickY = (e.clientY - rect.top) / scale
-        const px = Math.max(0, Math.min(1, (clickX - layer.x) / layer.width))
-        const py = Math.max(0, Math.min(1, (clickY - layer.y) / layer.height))
-        updateLayer(dragging!, { pivot: [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000] })
+        const px = Math.max(0, Math.min(1, (clickX - node.x) / node.width))
+        const py = Math.max(0, Math.min(1, (clickY - node.y) / node.height))
+        updatePart(dragging!, { pivot: [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000] })
       } else {
         const x = Math.round((e.clientX - rect.left) / scale - dragOffset.current.x)
         const y = Math.round((e.clientY - rect.top) / scale - dragOffset.current.y)
-        updateLayer(dragging!, { x, y })
+        updatePart(dragging!, { x, y })
       }
     }
 
@@ -423,26 +407,22 @@ export default function ScenesPage() {
       window.removeEventListener('mousemove', handleMove)
       window.removeEventListener('mouseup', handleUp)
     }
-  }, [dragging, draggingPivot, config, updateLayer])
+  }, [dragging, draggingPivot, config, updatePart])
 
-  // Move layer z-order
-  function moveLayerZ(id: string, dir: 1 | -1) {
+  // Move part z-order
+  function movePartZ(path: string, dir: 1 | -1) {
     if (!config) return
-    const sorted = [...config.layers].sort((a, b) => a.z - b.z)
-    const idx = sorted.findIndex(l => l.id === id)
+    const parts = flattenTree(config, activeStates, hoverState)
+    const sorted = [...parts].sort((a, b) => a.z - b.z)
+    const idx = sorted.findIndex(p => p.path === path)
     if (idx < 0) return
     const swapIdx = idx + dir
     if (swapIdx < 0 || swapIdx >= sorted.length) return
     const tmpZ = sorted[idx].z
     const otherZ = sorted[swapIdx].z
-    setConfig({
-      ...config,
-      layers: config.layers.map(l => {
-        if (l.id === id) return { ...l, z: otherZ }
-        if (l.id === sorted[swapIdx].id) return { ...l, z: tmpZ }
-        return l
-      }),
-    })
+    let nodes = patchPartAtPath(config.nodes, path, { z: otherZ })
+    nodes = patchPartAtPath(nodes, sorted[swapIdx].path, { z: tmpZ })
+    setConfig({ ...config, nodes })
     setDirty(true)
   }
 
@@ -829,20 +809,20 @@ export default function ScenesPage() {
       body: JSON.stringify({ filename, dataUrl: croppedDataUrl }),
     })
 
-    // Update layer dimensions to match crop (prevent stretching)
+    // Update part dimensions to match crop (prevent stretching)
     if (!asNew && config && cropMetaRef.current) {
       const meta = cropMetaRef.current
-      const layer = config.layers.find(l => l.asset === previewAsset)
-      if (layer) {
+      const match = getPartForAsset(previewAsset)
+      if (match) {
         const ratioX = meta.pixelX / meta.origW
         const ratioY = meta.pixelY / meta.origH
         const ratioW = meta.pixelW / meta.origW
         const ratioH = meta.pixelH / meta.origH
-        updateLayer(layer.id, {
-          x: Math.round(layer.x + layer.width * ratioX),
-          y: Math.round(layer.y + layer.height * ratioY),
-          width: Math.round(layer.width * ratioW),
-          height: Math.round(layer.height * ratioH),
+        updatePart(match.path, {
+          x: Math.round(match.part.x + match.part.width * ratioX),
+          y: Math.round(match.part.y + match.part.height * ratioY),
+          width: Math.round(match.part.width * ratioW),
+          height: Math.round(match.part.height * ratioH),
         })
       }
     }
@@ -886,24 +866,24 @@ export default function ScenesPage() {
 
   if (!config) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-white/40">
+      <div className="min-h-screen flex items-center justify-center text-white/60">
         Loading scene...
       </div>
     )
   }
 
-  const sortedLayers = [...config.layers].sort((a, b) => a.z - b.z)
-  const selectedLayerData = config.layers.find(l => l.id === selectedLayer)
+  const resolvedParts = config ? flattenTree(config, activeStates, hoverState) : []
+  const selectedNode = selectedPath ? findNodeByPath(config.nodes, selectedPath) : undefined
+  const selectedPartData = selectedNode?.type === 'part' ? selectedNode : undefined
   const assetBase = `/scenes/${SCENE_SLUG}/assets`
 
-  // Find the layer that owns a given asset (direct match or head/mouth variant → head layer)
-  function getLayerForAsset(asset: string): Layer | undefined {
+  // Find which part node owns a given asset
+  function getPartForAsset(asset: string): { part: PartNode; path: string } | undefined {
     if (!config) return undefined
-    const direct = config.layers.find(l => l.asset === asset)
-    if (direct) return direct
-    const isHeadVariant = config.headVariants && Object.values(config.headVariants).includes(asset)
-    const isMouthVariant = config.mouthVariants && Object.values(config.mouthVariants).includes(asset)
-    if (isHeadVariant || isMouthVariant) return config.layers.find(l => l.role === 'head')
+    const entries = getNodeEntries(config.nodes)
+    for (const { node, path } of entries) {
+      if (node.type === 'part' && node.asset === asset) return { part: node, path }
+    }
     return undefined
   }
   const showToolsPanel = mode === 'assets' && previewAsset
@@ -912,8 +892,8 @@ export default function ScenesPage() {
   return (
     <div className="h-screen bg-stage-bg flex flex-col overflow-hidden">
       {/* ── Top bar ── */}
-      <div className="h-12 border-b border-white/[0.06] flex items-center px-4 gap-3 shrink-0">
-        <a href="/" className="text-white/30 hover:text-white/60 transition-colors">
+      <div className="h-12 border-b border-white/[0.10] flex items-center px-4 gap-3 shrink-0">
+        <a href="/" className="text-white/45 hover:text-white/60 transition-colors">
           <ArrowLeft className="w-4 h-4" />
         </a>
         <div className="w-px h-5 bg-white/10" />
@@ -921,12 +901,19 @@ export default function ScenesPage() {
           <Layers className="w-4 h-4" />
           {config.name}
         </h1>
-        <span className="text-[10px] text-white/20 bg-white/5 px-1.5 py-0.5 rounded">
+        <span className="text-[10px] text-white/50 bg-white/10 px-1.5 py-0.5 rounded">
           {config.canvas.width}x{config.canvas.height}
         </span>
 
-        <div className="ml-auto flex items-center gap-2">
-          {dirty && <span className="text-[10px] text-amber-400/60">unsaved</span>}
+        <div className="ml-auto flex items-center gap-3">
+          {dirty && <span className="text-[10px] text-amber-400/80">unsaved</span>}
+          <button
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            className="text-white/45 hover:text-white/70 transition-colors"
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+          >
+            {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
           <button
             onClick={handleSave}
             disabled={saving || !dirty}
@@ -943,13 +930,13 @@ export default function ScenesPage() {
 
       <div className="flex flex-1 overflow-hidden">
         {/* ── Sidebar ── */}
-        <div className="w-72 border-r border-white/[0.06] flex flex-col shrink-0">
+        <div className="w-72 border-r border-white/[0.10] flex flex-col shrink-0">
           {/* Mode tabs */}
-          <div className="flex border-b border-white/[0.06]">
+          <div className="flex border-b border-white/[0.10]">
             <button
               onClick={() => { setMode('compose'); setPreviewAsset(null) }}
               className={`flex-1 py-2.5 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors
-                ${mode === 'compose' ? 'text-white/80 bg-white/[0.04]' : 'text-white/30 hover:text-white/50'}`}
+                ${mode === 'compose' ? 'text-white/80 bg-white/[0.04]' : 'text-white/45 hover:text-white/65'}`}
             >
               <Layers className="w-3.5 h-3.5" />
               Composition
@@ -957,7 +944,7 @@ export default function ScenesPage() {
             <button
               onClick={() => setMode('assets')}
               className={`flex-1 py-2.5 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors
-                ${mode === 'assets' ? 'text-white/80 bg-white/[0.04]' : 'text-white/30 hover:text-white/50'}`}
+                ${mode === 'assets' ? 'text-white/80 bg-white/[0.04]' : 'text-white/45 hover:text-white/65'}`}
             >
               <Image className="w-3.5 h-3.5" />
               Assets ({assets.length})
@@ -966,41 +953,55 @@ export default function ScenesPage() {
 
           <div className="flex-1 overflow-y-auto">
             {mode === 'compose' ? (
-              /* ── Layers list ── */
+              /* ── Tree view ── */
               <div className="p-2 flex flex-col gap-1">
-                {[...sortedLayers].reverse().map(layer => (
-                  <div
-                    key={layer.id}
-                    onClick={() => setSelectedLayer(layer.id)}
-                    className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors
-                      ${selectedLayer === layer.id
-                        ? 'bg-white/[0.08] text-white/80'
-                        : 'text-white/40 hover:bg-white/[0.04] hover:text-white/60'}`}
-                  >
-                    <GripVertical className="w-3 h-3 text-white/15 shrink-0" />
-                    <div className="w-8 h-8 rounded bg-white/[0.04] overflow-hidden shrink-0 flex items-center justify-center">
-                      {layer.visible && (
-                        <img src={`${assetBase}/${layer.asset}`} alt="" className="w-full h-full object-contain" />
+                {getNodeEntries(config.nodes).map(({ node, path, depth }) => {
+                  const isGroup = node.type === 'group'
+                  const isPart = node.type === 'part'
+                  const isSelected = selectedPath === path
+                  return (
+                    <div
+                      key={path}
+                      onClick={() => setSelectedPath(path)}
+                      className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors
+                        ${isSelected ? 'bg-white/[0.08] text-white/80' : 'text-white/40 hover:bg-white/[0.04] hover:text-white/60'}`}
+                      style={{ paddingLeft: `${8 + depth * 16}px` }}
+                    >
+                      {isGroup ? (
+                        <Layers className="w-3 h-3 text-white/45 shrink-0" />
+                      ) : (
+                        <div className="w-8 h-8 rounded bg-white/[0.04] overflow-hidden shrink-0 flex items-center justify-center">
+                          {isPart && node.visible && (
+                            <img src={`${assetBase}/${(node as PartNode).asset}`} alt="" className="w-full h-full object-contain" />
+                          )}
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <div className="truncate font-medium">{node.id}</div>
+                        {isGroup && <div className="text-[10px] text-white/40">group</div>}
+                      </div>
+                      {isPart && (
+                        <>
+                          <button onClick={(e) => { e.stopPropagation(); updatePart(path, { visible: !(node as PartNode).visible }) }} className="text-white/40 hover:text-white/60 transition-colors">
+                            {node.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                          </button>
+                          <button onClick={(e) => { e.stopPropagation(); updatePart(path, { locked: !node.locked }) }} className="text-white/40 hover:text-white/60 transition-colors">
+                            {node.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                          </button>
+                        </>
+                      )}
+                      {isGroup && (
+                        <button onClick={(e) => {
+                          e.stopPropagation()
+                          setConfig(prev => prev ? { ...prev, nodes: updateNodeAtPath(prev.nodes, path, n => ({ ...n, visible: !n.visible })) } : prev)
+                          setDirty(true)
+                        }} className="text-white/40 hover:text-white/60 transition-colors">
+                          {node.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        </button>
                       )}
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="truncate font-medium">{layer.id}</div>
-                      <div className="text-[10px] text-white/20">{layer.role}</div>
-                    </div>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); updateLayer(layer.id, { visible: !layer.visible }) }}
-                      className="text-white/20 hover:text-white/50 transition-colors"
-                    >
-                      {layer.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                    </button>
-                    <button
-                      onClick={(e) => { e.stopPropagation(); updateLayer(layer.id, { locked: !layer.locked }) }}
-                      className="text-white/20 hover:text-white/50 transition-colors"
-                    >
-                      {layer.locked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                    </button>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             ) : (
               /* ── Assets grid ── */
@@ -1008,18 +1009,18 @@ export default function ScenesPage() {
                 {/* Search */}
                 <div className="p-2 pb-0">
                   <div className="relative">
-                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-white/30 pointer-events-none" />
+                    <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-white/45 pointer-events-none" />
                     <input
                       value={assetSearch}
                       onChange={e => setAssetSearch(e.target.value)}
                       onKeyDown={e => { if (e.key === 'Escape') { setAssetSearch(''); (e.target as HTMLInputElement).blur() } }}
                       placeholder="Search assets…"
-                      className="w-full rounded-md border border-white/[0.08] bg-white/[0.03] pl-7 pr-7 py-1.5 text-[11px] text-white/70 placeholder:text-white/25 outline-none focus:border-white/15"
+                      className="w-full rounded-md border border-white/[0.08] bg-white/[0.06] pl-7 pr-7 py-1.5 text-[11px] text-white/70 placeholder:text-white/45 outline-none focus:border-white/15"
                     />
                     {assetSearch && (
                       <button
                         onClick={() => setAssetSearch('')}
-                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-white/25 hover:text-white/50"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 text-white/45 hover:text-white/65"
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -1028,14 +1029,14 @@ export default function ScenesPage() {
                 </div>
               <div className="p-2 grid grid-cols-2 gap-2">
                 {assets.filter(a => !assetSearch || a.toLowerCase().includes(assetSearch.toLowerCase())).map(asset => {
-                  const inScene = config.layers.some(l => l.asset === asset)
+                  const inScene = resolvedParts.some(p => p.asset === asset)
                   const isPreview = previewAsset === asset
                   return (
                     <div key={asset} className="group relative">
                       <div
-                        className={`aspect-square rounded-lg bg-white/[0.03] border overflow-hidden
+                        className={`aspect-square rounded-lg bg-white/[0.06] border overflow-hidden
                                     transition-colors cursor-pointer
-                                    ${isPreview ? 'border-blue-400/40' : 'border-white/[0.06] hover:border-white/[0.12]'}`}
+                                    ${isPreview ? 'border-blue-400/40' : 'border-white/[0.10] hover:border-white/[0.18]'}`}
                         onClick={() => setPreviewAsset(asset)}
                         onMouseEnter={() => previewAsset && setHoveredAsset(asset)}
                         onMouseLeave={() => setHoveredAsset(null)}
@@ -1058,24 +1059,24 @@ export default function ScenesPage() {
 
           {/* ── Asset info panel ── */}
           {mode === 'assets' && previewAsset && (
-            <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
+            <div className="border-t border-white/[0.10] p-3 space-y-2 shrink-0">
               <div className="flex items-center gap-1.5">
                 <div className="text-xs font-semibold text-white/60 truncate flex-1">{previewAsset}</div>
                 <button
                   onClick={() => openRenameDialog(previewAsset)}
                   title="Rename"
-                  className="text-white/30 hover:text-white/60 transition-colors shrink-0"
+                  className="text-white/45 hover:text-white/60 transition-colors shrink-0"
                 >
                   <Pencil className="w-3 h-3" />
                 </button>
               </div>
-              <div className="text-[10px] text-white/30">
-                {config.layers.some(l => l.asset === previewAsset) ? 'Already in scene' : 'Not in scene'}
+              <div className="text-[10px] text-white/45">
+                {resolvedParts.some(p => p.asset === previewAsset) ? 'Already in scene' : 'Not in scene'}
               </div>
               <div className="flex gap-2">
-                {!config.layers.some(l => l.asset === previewAsset) && (
+                {!resolvedParts.some(p => p.asset === previewAsset) && (
                   <button
-                    onClick={() => addAssetAsLayer(previewAsset)}
+                    onClick={() => addAssetAsPart(previewAsset)}
                     className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
                                bg-white/10 text-white/70 border border-white/[0.08]
                                hover:bg-white/[0.15] transition-colors"
@@ -1088,7 +1089,7 @@ export default function ScenesPage() {
                   onClick={() => openDuplicateDialog(previewAsset)}
                   title="Duplicate"
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
-                             bg-white/[0.04] text-white/50 border border-white/[0.08]
+                             bg-white/[0.04] text-white/60 border border-white/[0.08]
                              hover:bg-white/[0.08] hover:text-white/70 transition-colors"
                 >
                   <Copy className="w-3.5 h-3.5" />
@@ -1098,7 +1099,7 @@ export default function ScenesPage() {
                   download={previewAsset}
                   title="Download"
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
-                             bg-white/[0.04] text-white/50 border border-white/[0.08]
+                             bg-white/[0.04] text-white/60 border border-white/[0.08]
                              hover:bg-white/[0.08] hover:text-white/70 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -1107,7 +1108,7 @@ export default function ScenesPage() {
                   onClick={() => openDeleteDialog(previewAsset)}
                   title="Delete"
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
-                             bg-white/[0.04] text-red-400/50 border border-white/[0.08]
+                             bg-white/[0.04] text-red-400/70 border border-white/[0.08]
                              hover:bg-red-500/10 hover:text-red-400 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -1116,36 +1117,36 @@ export default function ScenesPage() {
             </div>
           )}
 
-          {/* ── Selected layer props ── */}
-          {mode === 'compose' && selectedLayerData && (
-            <div className="border-t border-white/[0.06] p-3 space-y-3">
+          {/* ── Selected part props ── */}
+          {mode === 'compose' && selectedPath && selectedPartData && (
+            <div className="border-t border-white/[0.10] p-3 space-y-3">
               <div className="text-xs font-semibold text-white/60 flex items-center justify-between">
-                {selectedLayerData.id}
+                {selectedPartData.id}
                 <button
-                  onClick={() => removeLayer(selectedLayerData.id)}
-                  className="text-yellow-400/50 hover:text-red-400/80 transition-colors"
+                  onClick={() => removeNode(selectedPath)}
+                  className="text-yellow-400/70 hover:text-red-400/80 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <PropInput label="X" value={selectedLayerData.x} onChange={v => updateLayer(selectedLayerData.id, { x: v })} />
-                <PropInput label="Y" value={selectedLayerData.y} onChange={v => updateLayer(selectedLayerData.id, { y: v })} />
-                <PropInput label="W" value={selectedLayerData.width} onChange={v => updateLayer(selectedLayerData.id, { width: v })} />
-                <PropInput label="H" value={selectedLayerData.height} onChange={v => updateLayer(selectedLayerData.id, { height: v })} />
+                <PropInput label="X" value={selectedPartData.x} onChange={v => updatePart(selectedPath, { x: v })} />
+                <PropInput label="Y" value={selectedPartData.y} onChange={v => updatePart(selectedPath, { y: v })} />
+                <PropInput label="W" value={selectedPartData.width} onChange={v => updatePart(selectedPath, { width: v })} />
+                <PropInput label="H" value={selectedPartData.height} onChange={v => updatePart(selectedPath, { height: v })} />
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-[10px] text-white/30">Z-order</span>
+                <span className="text-[10px] text-white/45">Z-order</span>
                 <button
-                  onClick={() => moveLayerZ(selectedLayerData.id, -1)}
-                  className="w-6 h-6 flex items-center justify-center rounded bg-white/[0.04] text-white/30 hover:text-white/60 transition-colors"
+                  onClick={() => movePartZ(selectedPath, -1)}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-white/[0.04] text-white/45 hover:text-white/60 transition-colors"
                 >
                   <Minus className="w-3 h-3" />
                 </button>
-                <span className="text-xs text-white/50 w-6 text-center">{selectedLayerData.z}</span>
+                <span className="text-xs text-white/50 w-6 text-center">{selectedPartData.z}</span>
                 <button
-                  onClick={() => moveLayerZ(selectedLayerData.id, 1)}
-                  className="w-6 h-6 flex items-center justify-center rounded bg-white/[0.04] text-white/30 hover:text-white/60 transition-colors"
+                  onClick={() => movePartZ(selectedPath, 1)}
+                  className="w-6 h-6 flex items-center justify-center rounded bg-white/[0.04] text-white/45 hover:text-white/60 transition-colors"
                 >
                   <Plus className="w-3 h-3" />
                 </button>
@@ -1154,71 +1155,66 @@ export default function ScenesPage() {
               {/* Pivot point */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-white/30 flex items-center gap-1">
+                  <span className="text-[10px] text-white/45 flex items-center gap-1">
                     <Crosshair className="w-3 h-3" />
                     Pivot
                   </span>
-                  {selectedLayerData.pivot ? (
+                  {selectedPartData.pivot ? (
                     <button
-                      onClick={() => updateLayer(selectedLayerData.id, { pivot: undefined })}
-                      className="text-[10px] text-yellow-400/50 hover:text-red-400/80 transition-colors"
+                      onClick={() => updatePart(selectedPath, { pivot: undefined })}
+                      className="text-[10px] text-yellow-400/70 hover:text-red-400/80 transition-colors"
                     >
                       Clear
                     </button>
                   ) : (
                     <button
-                      onClick={() => updateLayer(selectedLayerData.id, { pivot: [0.5, 0.5] })}
-                      className="text-[10px] text-blue-300/50 hover:text-blue-300/80 transition-colors"
+                      onClick={() => updatePart(selectedPath, { pivot: [0.5, 0.5] })}
+                      className="text-[10px] text-blue-300/70 hover:text-blue-300/80 transition-colors"
                     >
                       Set pivot
                     </button>
                   )}
                 </div>
-                {selectedLayerData.pivot ? (
+                {selectedPartData.pivot ? (
                   <div className="space-y-1.5">
                     <div className="grid grid-cols-2 gap-2">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-white/30 w-3">X</span>
+                        <span className="text-[10px] text-white/45 w-3">X</span>
                         <input
                           type="number"
                           step="0.01"
                           min="0"
                           max="1"
-                          value={selectedLayerData.pivot[0]}
+                          value={selectedPartData.pivot[0]}
                           onChange={e => {
                             const v = Math.max(0, Math.min(1, parseFloat(e.target.value) || 0))
-                            updateLayer(selectedLayerData.id, { pivot: [v, selectedLayerData.pivot![1]] })
+                            updatePart(selectedPath, { pivot: [v, selectedPartData.pivot![1]] })
                           }}
                           className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-xs text-white/60
                                      outline-none focus:border-white/20 w-full"
                         />
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-white/30 w-3">Y</span>
+                        <span className="text-[10px] text-white/45 w-3">Y</span>
                         <input
                           type="number"
                           step="0.01"
                           min="0"
                           max="1"
-                          value={selectedLayerData.pivot[1]}
+                          value={selectedPartData.pivot[1]}
                           onChange={e => {
                             const v = Math.max(0, Math.min(1, parseFloat(e.target.value) || 0))
-                            updateLayer(selectedLayerData.id, { pivot: [selectedLayerData.pivot![0], v] })
+                            updatePart(selectedPath, { pivot: [selectedPartData.pivot![0], v] })
                           }}
                           className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-xs text-white/60
                                      outline-none focus:border-white/20 w-full"
                         />
                       </div>
                     </div>
-                    <p className="text-[9px] text-white/15">Alt+click layer or drag the crosshair</p>
-                    {selectedLayerData.role === 'head' && (
-                      <p className="text-[9px] text-amber-400/40 flex items-center gap-1">
-                        Shared across all expressions & mouth shapes
-                      </p>
-                    )}
+                    <p className="text-[9px] text-white/40">Alt+click part or drag the crosshair</p>
                   </div>
                 ) : (
-                  <p className="text-[9px] text-white/15">No pivot set — click "Set pivot" or Alt+click on layer</p>
+                  <p className="text-[9px] text-white/40">No pivot set — click "Set pivot" or Alt+click on part</p>
                 )}
               </div>
             </div>
@@ -1231,7 +1227,7 @@ export default function ScenesPage() {
             /* ── Asset preview ── */
             <div className="flex flex-col items-center gap-4 w-full h-full justify-center">
               <div
-                className="relative rounded-lg shadow-2xl bg-neutral-900 border border-white/[0.06] flex items-center justify-center"
+                className="relative rounded-lg shadow-2xl bg-neutral-900 border border-white/[0.10] flex items-center justify-center"
                 style={{
                   ...(showCheckerboard ? {
                     backgroundImage: 'repeating-conic-gradient(#333 0% 25%, #222 0% 50%)',
@@ -1302,8 +1298,8 @@ export default function ScenesPage() {
                     {/* Pivot overlay (not during tool use) */}
                     {!['ai-edit', 'magic-wand', 'rotate', 'color-fill'].includes(activeTool) && (() => {
                       const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
-                      const layer = getLayerForAsset(asset)
-                      const pivot = layer?.pivot || [0.5, 0.5]
+                      const match = asset ? getPartForAsset(asset) : undefined
+                      const pivot = match?.part.pivot || [0.5, 0.5]
                       return (
                         <div
                           className="absolute inset-0 cursor-crosshair"
@@ -1314,24 +1310,25 @@ export default function ScenesPage() {
                             const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
                             const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
                             const pivotVal: [number, number] = [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000]
-                            if (layer) {
-                              updateLayer(layer.id, { pivot: pivotVal })
+                            if (match) {
+                              updatePart(match.path, { pivot: pivotVal })
                             } else if (config) {
-                              // Auto-add as layer at fixed scale
+                              // Auto-add as part at fixed scale
                               const w = Math.round((img.naturalWidth || 150) * ASSET_SCALE)
                               const h = Math.round((img.naturalHeight || 200) * ASSET_SCALE)
                               const canvasW = config.canvas.width
                               const canvasH = config.canvas.height
-                              const maxZ = Math.max(0, ...config.layers.map(l => l.z))
-                              const newLayer: Layer = {
+                              const maxZ = Math.max(0, ...resolvedParts.map(p => p.z))
+                              const newPart: PartNode = {
+                                type: 'part',
                                 id: asset.replace(/\.[^.]+$/, ''),
                                 asset,
                                 x: Math.round((canvasW - w) / 2), y: Math.round((canvasH - h) / 2),
                                 width: w, height: h,
-                                z: maxZ + 1, visible: true, locked: false, role: 'prop',
+                                z: maxZ + 1, visible: true, locked: false,
                                 pivot: pivotVal,
                               }
-                              setConfig({ ...config, layers: [...config.layers, newLayer] })
+                              setConfig({ ...config, nodes: addNodeAtPath(config.nodes, '', newPart) })
                               setDirty(true)
                             }
                           }}
@@ -1359,7 +1356,7 @@ export default function ScenesPage() {
                 <div className="flex flex-col items-center gap-2 mt-2 w-full max-w-md">
                   <div className="flex items-center gap-3 w-full">
                     <RotateCcw
-                      className="w-3.5 h-3.5 text-white/30 cursor-pointer hover:text-white/60 transition-colors shrink-0"
+                      className="w-3.5 h-3.5 text-white/45 cursor-pointer hover:text-white/60 transition-colors shrink-0"
                       onClick={() => setRotateAngle(a => Math.max(-180, a - 1))}
                     />
                     <input
@@ -1371,7 +1368,7 @@ export default function ScenesPage() {
                       className="flex-1 h-1 accent-teal-400"
                     />
                     <RotateCw
-                      className="w-3.5 h-3.5 text-white/30 cursor-pointer hover:text-white/60 transition-colors shrink-0"
+                      className="w-3.5 h-3.5 text-white/45 cursor-pointer hover:text-white/60 transition-colors shrink-0"
                       onClick={() => setRotateAngle(a => Math.min(180, a + 1))}
                     />
                     <span className="text-xs text-white/50 font-mono w-10 text-right shrink-0">{rotateAngle}°</span>
@@ -1419,27 +1416,24 @@ export default function ScenesPage() {
                 </div>
                 {activeTool !== 'crop' && (() => {
                   const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
-                  const layer = asset ? getLayerForAsset(asset) : undefined
-                  const pivot = layer?.pivot || [0.5, 0.5]
-                  const isDefault = !layer?.pivot
+                  const match = asset ? getPartForAsset(asset) : undefined
+                  const pivot = match?.part.pivot || [0.5, 0.5]
+                  const isDefault = !match?.part.pivot
                   return (
                     <div className="text-[10px] text-white/40 mt-1 font-mono flex items-center justify-center gap-2">
                       <Crosshair className="w-3 h-3 text-yellow-400/60" />
-                      <span className={isDefault ? 'text-white/30' : ''}>
+                      <span className={isDefault ? 'text-white/45' : ''}>
                         {pivot[0].toFixed(2)}, {pivot[1].toFixed(2)}
-                        {isDefault && !layer ? ' (click to set)' : isDefault ? ' (default)' : ''}
+                        {isDefault && !match ? ' (click to set)' : isDefault ? ' (default)' : ''}
                       </span>
-                      {layer?.role === 'head' && layer.asset !== asset && (
-                        <span className="text-amber-400/50">via {layer.id}</span>
-                      )}
                     </div>
                   )
                 })()}
                 {activeTool === 'crop' && crop?.width && crop?.height && (
-                  <div className="text-[10px] text-white/20 mt-1 font-mono">
+                  <div className="text-[10px] text-white/40 mt-1 font-mono">
                     x:{Math.round(crop.x)} y:{Math.round(crop.y)} w:{Math.round(crop.width)} h:{Math.round(crop.height)}
                     {cropImgRef.current && (
-                      <span className="text-white/15 ml-2">
+                      <span className="text-white/40 ml-2">
                         ({Math.round(crop.width * (cropImgRef.current.naturalWidth / cropImgRef.current.width))}
                         x{Math.round(crop.height * (cropImgRef.current.naturalHeight / cropImgRef.current.height))}px)
                       </span>
@@ -1459,7 +1453,7 @@ export default function ScenesPage() {
                 maxWidth: '100%',
                 aspectRatio: `${config.canvas.width} / ${config.canvas.height}`,
               }}
-              onClick={() => setSelectedLayer(null)}
+              onClick={() => setSelectedPath(null)}
             >
               <div
                 className="absolute inset-0 opacity-[0.03]"
@@ -1468,56 +1462,46 @@ export default function ScenesPage() {
                   backgroundSize: '20px 20px',
                 }}
               />
-              {sortedLayers.map(layer => {
-                if (!layer.visible) return null
-                const isSelected = selectedLayer === layer.id
-
-                // Swap head asset when previewing head/mouth variants
-                let layerAsset = layer.asset
-                if (layer.role === 'head') {
-                  if (previewMouth && config.mouthVariants?.[previewMouth]) {
-                    layerAsset = config.mouthVariants[previewMouth]
-                  } else if (previewHead && config.headVariants?.[previewHead]) {
-                    layerAsset = config.headVariants[previewHead]
-                  }
-                }
+              {resolvedParts.map(part => {
+                if (!part.visible) return null
+                const isSelected = selectedPath === part.path
 
                 return (
                   <div
-                    key={layer.id}
+                    key={part.path}
                     style={{
                       position: 'absolute',
-                      left: layer.x,
-                      top: layer.y,
-                      width: layer.width,
-                      height: layer.height,
-                      zIndex: layer.z,
-                      cursor: layer.locked ? 'default' : 'move',
+                      left: part.x,
+                      top: part.y,
+                      width: part.width,
+                      height: part.height,
+                      zIndex: part.z,
+                      cursor: part.locked ? 'default' : 'move',
                       outline: isSelected ? '2px solid rgba(100,150,255,0.5)' : 'none',
                       outlineOffset: 1,
                     }}
-                    onClick={(e) => { e.stopPropagation(); setSelectedLayer(layer.id) }}
-                    onMouseDown={(e) => handleCanvasMouseDown(layer.id, e)}
+                    onClick={(e) => { e.stopPropagation(); setSelectedPath(part.path) }}
+                    onMouseDown={(e) => handleCanvasMouseDown(part.path, e)}
                   >
                     <img
-                      src={`${assetBase}/${layerAsset}`}
-                      alt={layer.id}
+                      src={`${assetBase}/${part.asset}`}
+                      alt={part.id}
                       className="w-full h-full object-contain pointer-events-none"
                       draggable={false}
                     />
-                    {isSelected && !layer.locked && (
+                    {isSelected && !part.locked && (
                       <div className="absolute -top-5 left-0 text-[9px] text-blue-300/60 whitespace-nowrap flex items-center gap-1">
                         <Move className="w-2.5 h-2.5" />
-                        {layer.id}
+                        {part.id}
                       </div>
                     )}
                     {/* Pivot point marker */}
-                    {layer.pivot && (
+                    {part.pivot && (
                       isSelected ? (
                         <div
                           className="absolute w-5 h-5 -ml-2.5 -mt-2.5 cursor-grab active:cursor-grabbing z-50"
-                          style={{ left: `${layer.pivot[0] * 100}%`, top: `${layer.pivot[1] * 100}%` }}
-                          onMouseDown={(e) => handlePivotMouseDown(layer.id, e)}
+                          style={{ left: `${part.pivot[0] * 100}%`, top: `${part.pivot[1] * 100}%` }}
+                          onMouseDown={(e) => handlePivotMouseDown(part.path, e)}
                         >
                           <svg viewBox="0 0 20 20" className="w-full h-full drop-shadow-[0_0_3px_rgba(0,0,0,0.9)]">
                             <line x1="10" y1="1" x2="10" y2="19" stroke="#facc15" strokeWidth="0.8" opacity="0.6" />
@@ -1528,8 +1512,8 @@ export default function ScenesPage() {
                         </div>
                       ) : (
                         <div
-                          className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-yellow-400/40 pointer-events-none"
-                          style={{ left: `${layer.pivot[0] * 100}%`, top: `${layer.pivot[1] * 100}%` }}
+                          className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-yellow-400/70 pointer-events-none"
+                          style={{ left: `${part.pivot[0] * 100}%`, top: `${part.pivot[1] * 100}%` }}
                         />
                       )
                     )}
@@ -1540,111 +1524,85 @@ export default function ScenesPage() {
           )}
         </div>
 
-        {/* ── Right: Variants panel (compose mode) ── */}
-        {mode === 'compose' && config.headVariants && (
-          <div className="w-72 border-l border-white/[0.06] flex flex-col shrink-0 overflow-y-auto">
-            {/* Head variants */}
-            <div className="p-3 border-b border-white/[0.06] space-y-2">
-              <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Head Expressions</div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {Object.entries(config.headVariants).map(([key, asset]) => (
-                  <button
-                    key={key}
-                    onMouseEnter={() => setPreviewHead(key)}
-                    onMouseLeave={() => setPreviewHead(null)}
-                    onClick={() => setPreviewHead(prev => prev === key ? null : key)}
-                    className={`rounded-lg border overflow-hidden transition-all aspect-square
-                      ${previewHead === key
-                        ? 'border-blue-400/50 ring-1 ring-blue-400/20'
-                        : 'border-white/[0.06] hover:border-white/[0.15]'}`}
-                  >
-                    <div className="w-full h-full bg-white/[0.02] relative">
-                      <div
-                        className="absolute inset-0 opacity-[0.04]"
-                        style={{
-                          backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
-                          backgroundSize: '8px 8px',
-                        }}
-                      />
-                      <img
-                        src={`${assetBase}/${asset}`}
-                        alt={key}
-                        className="relative w-full h-full object-contain"
-                      />
-                    </div>
-                  </button>
-                ))}
-              </div>
-              <div className="text-[10px] text-white/30 text-center">
-                {previewHead || 'Hover to preview'}
-              </div>
-            </div>
-
-            {/* Mouth variants */}
-            {config.mouthVariants && (
-              <div className="p-3 border-b border-white/[0.06] space-y-2">
-                <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Mouth Shapes</div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {Object.entries(config.mouthVariants).map(([key, asset]) => (
-                    <button
-                      key={key}
-                      onMouseEnter={() => setPreviewMouth(key)}
-                      onMouseLeave={() => setPreviewMouth(null)}
-                      className={`rounded-lg border overflow-hidden transition-all aspect-square
-                        ${previewMouth === key
-                          ? 'border-amber-400/50 ring-1 ring-amber-400/20'
-                          : 'border-white/[0.06] hover:border-white/[0.15]'}`}
-                    >
-                      <div className="w-full h-full bg-white/[0.02] relative">
-                        <div
-                          className="absolute inset-0 opacity-[0.04]"
-                          style={{
-                            backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
-                            backgroundSize: '8px 8px',
-                          }}
-                        />
-                        <img
-                          src={`${assetBase}/${asset}`}
-                          alt={key}
-                          className="relative w-full h-full object-contain"
-                        />
+        {/* ── Right: States panel (compose mode) ── */}
+        {mode === 'compose' && selectedPath && (() => {
+          const stateEntries = getStatesForPath(config.nodes, selectedPath)
+          if (stateEntries.length === 0) return null
+          return (
+            <div className="w-72 border-l border-white/[0.10] flex flex-col shrink-0 overflow-y-auto">
+              {stateEntries.map(({ ownerPath, states }) => (
+                Object.entries(states).map(([groupName, stateGroup]) => {
+                  const stateAssets = getStateAssets(findNodeByPath(config.nodes, ownerPath)!, groupName)
+                  const currentState = activeStates[ownerPath]?.[groupName]
+                  return (
+                    <div key={`${ownerPath}.${groupName}`} className="p-3 border-b border-white/[0.10] space-y-2">
+                      <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">
+                        {groupName}
+                        <span className="text-white/25 ml-1 normal-case">({ownerPath.split('.').pop()})</span>
                       </div>
-                    </button>
-                  ))}
-                </div>
-                <div className="text-[10px] text-white/30 text-center">
-                  {previewMouth ? `Mouth: ${previewMouth}` : 'Hover to preview'}
-                </div>
-              </div>
-            )}
-
-            {/* Background variants */}
-            {config.bgVariants && (
-              <div className="p-3 space-y-2">
-                <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Backgrounds</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {Object.entries(config.bgVariants).map(([key, asset]) => (
-                    <div key={key} className="rounded-lg border border-white/[0.06] overflow-hidden">
-                      <img
-                        src={`${assetBase}/${asset}`}
-                        alt={key}
-                        className="w-full aspect-video object-contain"
-                      />
-                      <div className="text-[10px] text-white/30 text-center py-1">{key}</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {Object.entries(stateGroup).map(([stateName, _overrides]) => {
+                          const asset = stateAssets[stateName]
+                          const isActive = currentState === stateName
+                          const isHover = hoverState?.ownerPath === ownerPath && hoverState?.group === groupName && hoverState?.state === stateName
+                          return (
+                            <button
+                              key={stateName}
+                              onMouseEnter={() => setHoverState({ ownerPath, group: groupName, state: stateName })}
+                              onMouseLeave={() => setHoverState(null)}
+                              onClick={() => {
+                                setActiveStates(prev => {
+                                  const copy = { ...prev }
+                                  if (!copy[ownerPath]) copy[ownerPath] = {}
+                                  copy[ownerPath] = { ...copy[ownerPath] }
+                                  if (copy[ownerPath][groupName] === stateName) {
+                                    delete copy[ownerPath][groupName]
+                                  } else {
+                                    copy[ownerPath][groupName] = stateName
+                                  }
+                                  return copy
+                                })
+                              }}
+                              className={`rounded-lg border overflow-hidden transition-all ${
+                                isActive
+                                  ? 'border-blue-400/50 ring-1 ring-blue-400/20'
+                                  : isHover
+                                    ? 'border-white/[0.15]'
+                                    : 'border-white/[0.10] hover:border-white/[0.15]'
+                              } ${asset ? 'aspect-square' : 'py-1.5 px-2'}`}
+                            >
+                              {asset ? (
+                                <div className="w-full h-full bg-white/[0.06] relative">
+                                  <div className="absolute inset-0 opacity-[0.04]" style={{
+                                    backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
+                                    backgroundSize: '8px 8px',
+                                  }} />
+                                  <img src={`${assetBase}/${asset}`} alt={stateName} className="relative w-full h-full object-contain" />
+                                </div>
+                              ) : (
+                                <span className="text-[10px] text-white/50">{stateName}</span>
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <div className="text-[10px] text-white/45 text-center">
+                        {currentState || 'default'}
+                      </div>
                     </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+                  )
+                })
+              ))}
+            </div>
+          )
+        })()}
 
         {/* ── Right: Tools panel (assets mode) ── */}
         {showToolsPanel && (
-          <div className="w-72 border-l border-white/[0.06] flex flex-col shrink-0">
+          <div className="w-72 border-l border-white/[0.10] flex flex-col shrink-0">
             {/* Tool selector buttons */}
-            <div className="p-3 border-b border-white/[0.06] space-y-2 shrink-0">
-              <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Tools</div>
+            <div className="p-3 border-b border-white/[0.10] space-y-2 shrink-0">
+              <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Tools</div>
               <div className="flex gap-2">
                 <button
                   onClick={() => {
@@ -1656,7 +1614,7 @@ export default function ScenesPage() {
                              border transition-colors
                              ${activeTool === 'bg-removal'
                                ? 'bg-blue-500/20 border-blue-400/30 text-blue-300'
-                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white/80 hover:bg-white/[0.08]'}`}
                 >
                   <Scissors className="w-3.5 h-3.5" />
                   BG Remove
@@ -1672,7 +1630,7 @@ export default function ScenesPage() {
                              border transition-colors
                              ${activeTool === 'crop'
                                ? 'bg-blue-500/20 border-blue-400/30 text-blue-300'
-                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white/80 hover:bg-white/[0.08]'}`}
                 >
                   <CropIcon className="w-3.5 h-3.5" />
                   Crop
@@ -1691,7 +1649,7 @@ export default function ScenesPage() {
                              border transition-colors
                              ${activeTool === 'ai-edit'
                                ? 'bg-purple-500/20 border-purple-400/30 text-purple-300'
-                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white/80 hover:bg-white/[0.08]'}`}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   AI Edit
@@ -1708,7 +1666,7 @@ export default function ScenesPage() {
                              border transition-colors
                              ${activeTool === 'magic-wand'
                                ? 'bg-amber-500/20 border-amber-400/30 text-amber-300'
-                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white/80 hover:bg-white/[0.08]'}`}
                 >
                   <Wand2 className="w-3.5 h-3.5" />
                   Wand
@@ -1728,7 +1686,7 @@ export default function ScenesPage() {
                              border transition-colors
                              ${activeTool === 'rotate'
                                ? 'bg-teal-500/20 border-teal-400/30 text-teal-300'
-                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white/80 hover:bg-white/[0.08]'}`}
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   Rotate
@@ -1746,7 +1704,7 @@ export default function ScenesPage() {
                              border transition-colors
                              ${activeTool === 'color-fill'
                                ? 'bg-pink-500/20 border-pink-400/30 text-pink-300'
-                               : 'bg-white/[0.04] border-white/[0.08] text-white/50 hover:text-white/70 hover:bg-white/[0.08]'}`}
+                               : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white/80 hover:bg-white/[0.08]'}`}
                 >
                   <Pipette className="w-3.5 h-3.5" />
                   Fill
@@ -1761,7 +1719,7 @@ export default function ScenesPage() {
                 <div className="flex-1 overflow-y-auto p-3 space-y-3">
                   {/* Model selection */}
                   <div className="space-y-2">
-                    <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Models</div>
+                    <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Models</div>
                     {BG_MODELS.map(m => (
                       <label key={m.id} className="flex items-center gap-2 text-xs text-white/60 cursor-pointer">
                         <input
@@ -1777,7 +1735,7 @@ export default function ScenesPage() {
                           className="rounded border-white/20 bg-white/5 text-blue-400 focus:ring-0 focus:ring-offset-0"
                         />
                         <span>{m.name}</span>
-                        <span className="text-white/20 ml-auto">{m.speed}</span>
+                        <span className="text-white/40 ml-auto">{m.speed}</span>
                       </label>
                     ))}
                   </div>
@@ -1807,7 +1765,7 @@ export default function ScenesPage() {
                   {/* Results */}
                   {bgResults.length > 0 && (
                     <div className="space-y-2">
-                      <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Results</div>
+                      <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Results</div>
                       <div className="grid grid-cols-1 gap-2">
                         {bgResults.map((result, i) => {
                           const modelInfo = BG_MODELS.find(m => m.id === result.model)
@@ -1820,7 +1778,7 @@ export default function ScenesPage() {
                               className={`rounded-lg border overflow-hidden cursor-pointer transition-all
                                 ${bgSelected === i
                                   ? 'border-blue-400/50 bg-blue-500/10 ring-1 ring-blue-400/20'
-                                  : 'border-white/[0.08] bg-white/[0.02] hover:border-white/[0.15]'}
+                                  : 'border-white/[0.08] bg-white/[0.06] hover:border-white/[0.15]'}
                                 ${result.error ? 'opacity-50 cursor-default' : ''}`}
                             >
                               {result.error ? (
@@ -1829,9 +1787,9 @@ export default function ScenesPage() {
                                   <div className="text-[10px] mt-1">{result.error}</div>
                                 </div>
                               ) : result.loading ? (
-                                <div className="aspect-square flex flex-col items-center justify-center bg-white/[0.02]">
-                                  <Loader2 className="w-5 h-5 animate-spin text-white/20 mb-1" />
-                                  <span className="text-[10px] text-white/30">{modelInfo?.name}</span>
+                                <div className="aspect-square flex flex-col items-center justify-center bg-white/[0.06]">
+                                  <Loader2 className="w-5 h-5 animate-spin text-white/40 mb-1" />
+                                  <span className="text-[10px] text-white/45">{modelInfo?.name}</span>
                                 </div>
                               ) : (
                                 <>
@@ -1857,7 +1815,7 @@ export default function ScenesPage() {
                                   <div className="px-2 py-1.5 flex items-center justify-between">
                                     <span className="text-[11px] text-white/60 font-medium">{modelInfo?.name}</span>
                                     {result.time && (
-                                      <span className="text-[10px] text-white/25">{result.time.toFixed(1)}s</span>
+                                      <span className="text-[10px] text-white/45">{result.time.toFixed(1)}s</span>
                                     )}
                                   </div>
                                 </>
@@ -1872,7 +1830,7 @@ export default function ScenesPage() {
 
                 {/* Sticky action buttons at bottom */}
                 {bgSelected !== null && (
-                  <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
+                  <div className="border-t border-white/[0.10] p-3 space-y-2 shrink-0">
                     <button
                       onClick={() => saveBgResult(false)}
                       className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
@@ -1895,7 +1853,7 @@ export default function ScenesPage() {
                       <button
                         onClick={() => { setBgResults([]); setBgSelected(null); setBgHovered(null) }}
                         className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
-                                   bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                   bg-white/[0.04] text-white/60 border border-white/[0.08]
                                    hover:bg-white/[0.08] transition-colors"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -1909,7 +1867,7 @@ export default function ScenesPage() {
             {/* ── Crop panel ── */}
             {activeTool === 'crop' && (
               <div className="p-3 space-y-3">
-                <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Crop</div>
+                <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Crop</div>
                 <p className="text-[11px] text-white/40">
                   Drag on the image to select the crop area, then apply.
                 </p>
@@ -1930,7 +1888,7 @@ export default function ScenesPage() {
                     <button
                       onClick={() => setCrop(undefined)}
                       className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
-                                 bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                 bg-white/[0.04] text-white/60 border border-white/[0.08]
                                  hover:bg-white/[0.08] transition-colors"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
@@ -1938,7 +1896,7 @@ export default function ScenesPage() {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    <div className="text-[11px] text-green-400/60">Crop preview ready</div>
+                    <div className="text-[11px] text-green-400/80">Crop preview ready</div>
                     <button
                       onClick={() => saveCrop(false)}
                       className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
@@ -1961,7 +1919,7 @@ export default function ScenesPage() {
                       <button
                         onClick={() => { setCroppedDataUrl(null); setCrop(undefined) }}
                         className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
-                                   bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                   bg-white/[0.04] text-white/60 border border-white/[0.08]
                                    hover:bg-white/[0.08] transition-colors"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -1976,11 +1934,11 @@ export default function ScenesPage() {
             {activeTool === 'ai-edit' && (
               <div className="flex-1 flex flex-col overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-3 space-y-3">
-                  <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">AI Edit</div>
+                  <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">AI Edit</div>
 
                   {/* Prompt presets */}
                   <div className="space-y-1">
-                    <div className="text-[10px] text-white/30">Quick presets:</div>
+                    <div className="text-[10px] text-white/45">Quick presets:</div>
                     <div className="flex flex-wrap gap-1">
                       {PROMPT_PRESETS.map(p => (
                         <button
@@ -2002,12 +1960,12 @@ export default function ScenesPage() {
                     placeholder="Describe the edit..."
                     rows={3}
                     className="w-full bg-white/[0.04] border border-white/[0.08] rounded-md px-2.5 py-2 text-xs text-white/80
-                               placeholder:text-white/25 focus:outline-none focus:border-purple-400/40 resize-none"
+                               placeholder:text-white/45 focus:outline-none focus:border-purple-400/40 resize-none"
                   />
 
                   {/* Model selection */}
                   <div className="space-y-2">
-                    <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Models</div>
+                    <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Models</div>
                     {EDIT_MODELS.map(m => (
                       <label key={m.id} className="flex items-center gap-2 text-xs text-white/60 cursor-pointer">
                         <input
@@ -2023,7 +1981,7 @@ export default function ScenesPage() {
                           className="rounded border-white/20 bg-white/5 text-purple-400 focus:ring-0 focus:ring-offset-0"
                         />
                         <span>{m.name}</span>
-                        <span className="text-white/20 ml-auto">{m.speed}</span>
+                        <span className="text-white/40 ml-auto">{m.speed}</span>
                       </label>
                     ))}
                   </div>
@@ -2054,7 +2012,7 @@ export default function ScenesPage() {
                   {/* Results */}
                   {aiEditResults.length > 0 && (
                     <div className="space-y-2">
-                      <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Results</div>
+                      <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Results</div>
                       <div className="grid grid-cols-1 gap-2">
                         {aiEditResults.map((result, i) => {
                           const modelInfo = EDIT_MODELS.find(m => m.id === result.model)
@@ -2067,7 +2025,7 @@ export default function ScenesPage() {
                               className={`rounded-lg border overflow-hidden cursor-pointer transition-all
                                 ${aiEditSelected === i
                                   ? 'border-purple-400/50 bg-purple-500/10 ring-1 ring-purple-400/20'
-                                  : 'border-white/[0.08] bg-white/[0.02] hover:border-white/[0.15]'}
+                                  : 'border-white/[0.08] bg-white/[0.06] hover:border-white/[0.15]'}
                                 ${result.error ? 'opacity-50 cursor-default' : ''}`}
                             >
                               {result.error ? (
@@ -2076,9 +2034,9 @@ export default function ScenesPage() {
                                   <div className="text-[10px] mt-1">{result.error}</div>
                                 </div>
                               ) : result.loading ? (
-                                <div className="aspect-square flex flex-col items-center justify-center bg-white/[0.02]">
-                                  <Loader2 className="w-5 h-5 animate-spin text-white/20 mb-1" />
-                                  <span className="text-[10px] text-white/30">{modelInfo?.name}</span>
+                                <div className="aspect-square flex flex-col items-center justify-center bg-white/[0.06]">
+                                  <Loader2 className="w-5 h-5 animate-spin text-white/40 mb-1" />
+                                  <span className="text-[10px] text-white/45">{modelInfo?.name}</span>
                                 </div>
                               ) : (
                                 <>
@@ -2097,7 +2055,7 @@ export default function ScenesPage() {
                                   <div className="px-2 py-1.5 flex items-center justify-between">
                                     <span className="text-[11px] text-white/60 font-medium">{modelInfo?.name}</span>
                                     {result.time && (
-                                      <span className="text-[10px] text-white/25">{result.time.toFixed(1)}s</span>
+                                      <span className="text-[10px] text-white/45">{result.time.toFixed(1)}s</span>
                                     )}
                                   </div>
                                 </>
@@ -2112,7 +2070,7 @@ export default function ScenesPage() {
 
                 {/* Save buttons */}
                 {aiEditSelected !== null && (
-                  <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
+                  <div className="border-t border-white/[0.10] p-3 space-y-2 shrink-0">
                     <button
                       onClick={() => saveAiEdit(false)}
                       className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
@@ -2133,7 +2091,7 @@ export default function ScenesPage() {
                       <button
                         onClick={() => { setAiEditResults([]); setAiEditSelected(null); setAiEditHovered(null) }}
                         className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
-                                   bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                   bg-white/[0.04] text-white/60 border border-white/[0.08]
                                    hover:bg-white/[0.08] transition-colors"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -2148,14 +2106,14 @@ export default function ScenesPage() {
             {activeTool === 'magic-wand' && (
               <div className="flex-1 flex flex-col overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-3 space-y-3">
-                  <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Magic Wand</div>
+                  <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Magic Wand</div>
                   <p className="text-[11px] text-white/40">
                     Click on a color in the image to select and remove it (make transparent). Great for removing white fills, solid backgrounds, etc.
                   </p>
 
                   {/* Tolerance */}
                   <div className="flex items-center gap-2">
-                    <span className="text-[10px] text-white/30">Tolerance:</span>
+                    <span className="text-[10px] text-white/45">Tolerance:</span>
                     <input
                       type="range"
                       min={5}
@@ -2170,7 +2128,7 @@ export default function ScenesPage() {
                   {mwResult && (
                     <button
                       onClick={() => setMwResult(null)}
-                      className="text-[10px] text-white/30 hover:text-white/50 underline"
+                      className="text-[10px] text-white/45 hover:text-white/65 underline"
                     >
                       Undo / try again
                     </button>
@@ -2179,7 +2137,7 @@ export default function ScenesPage() {
 
                 {/* Save buttons */}
                 {mwResult && (
-                  <div className="border-t border-white/[0.06] p-3 space-y-2 shrink-0">
+                  <div className="border-t border-white/[0.10] p-3 space-y-2 shrink-0">
                     <button
                       onClick={() => saveMagicWand(false)}
                       className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
@@ -2200,7 +2158,7 @@ export default function ScenesPage() {
                       <button
                         onClick={() => setMwResult(null)}
                         className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
-                                   bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                   bg-white/[0.04] text-white/60 border border-white/[0.08]
                                    hover:bg-white/[0.08] transition-colors"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -2215,22 +2173,22 @@ export default function ScenesPage() {
             {activeTool === 'color-fill' && (
               <div className="flex-1 flex flex-col overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-3 space-y-3">
-                  <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Color Fill</div>
-                  <p className="text-[10px] text-white/30">
+                  <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Color Fill</div>
+                  <p className="text-[10px] text-white/45">
                     Click on the asset to sample a color. All non-transparent pixels will be filled with that color.
                   </p>
                   {cfColor && (
                     <div className="space-y-3">
                       <div className="flex items-center gap-2">
-                        <div className="w-6 h-6 rounded border border-white/20" style={{ backgroundColor: cfColor }} />
+                        <div data-no-invert className="w-6 h-6 rounded border border-white/20" style={{ backgroundColor: cfColor }} />
                         <span className="text-xs text-white/60 font-mono">{cfColor}</span>
                       </div>
-                      <p className="text-[10px] text-white/30">Click again to sample a different color.</p>
+                      <p className="text-[10px] text-white/45">Click again to sample a different color.</p>
                     </div>
                   )}
                 </div>
                 {cfResult && (
-                  <div className="p-3 border-t border-white/[0.06] flex flex-col gap-2 shrink-0">
+                  <div className="p-3 border-t border-white/[0.10] flex flex-col gap-2 shrink-0">
                     <button
                       onClick={() => saveColorFill(false)}
                       className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
@@ -2242,14 +2200,14 @@ export default function ScenesPage() {
                     <button
                       onClick={() => saveColorFill(true)}
                       className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
-                                 bg-white/[0.04] text-white/50 border border-white/[0.08]
+                                 bg-white/[0.04] text-white/60 border border-white/[0.08]
                                  hover:bg-white/[0.08] hover:text-white/70 transition-colors"
                     >
                       <Plus className="w-3 h-3" /> Save as New
                     </button>
                     <button
                       onClick={() => { setCfColor(null); setCfResult(null) }}
-                      className="text-[10px] text-white/30 hover:text-white/50 transition-colors text-center"
+                      className="text-[10px] text-white/45 hover:text-white/65 transition-colors text-center"
                     >
                       Reset
                     </button>
@@ -2262,8 +2220,8 @@ export default function ScenesPage() {
             {activeTool === 'rotate' && (
               <div className="flex-1 flex flex-col overflow-hidden">
                 <div className="flex-1 overflow-y-auto p-3 space-y-3">
-                  <div className="text-[10px] uppercase tracking-wider text-white/25 font-semibold">Rotate</div>
-                  <p className="text-[10px] text-white/30">
+                  <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Rotate</div>
+                  <p className="text-[10px] text-white/45">
                     Use the slider below the preview to rotate. Click a preset angle or drag the slider for fine control.
                   </p>
                 </div>
@@ -2322,7 +2280,7 @@ export default function ScenesPage() {
 function PropInput({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
   return (
     <div className="flex items-center gap-1.5">
-      <span className="text-[10px] text-white/30 w-3">{label}</span>
+      <span className="text-[10px] text-white/45 w-3">{label}</span>
       <input
         type="number"
         value={value}

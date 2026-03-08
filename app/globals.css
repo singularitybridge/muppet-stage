@@ -29,6 +29,19 @@ body {
   50%       { transform: translateY(-7px); }
 }
 
+/* ── Light theme ──────────────────────────────────────────────────────── */
+
+[data-theme="light"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+[data-theme="light"] img,
+[data-theme="light"] canvas,
+[data-theme="light"] video,
+[data-theme="light"] [data-no-invert] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
 /* ── Subtitle ──────────────────────────────────────────────────────────── */
 
 .subtitle {
