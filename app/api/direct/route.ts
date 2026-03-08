@@ -1,16 +1,34 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { readFile } from 'fs/promises'
 import { join } from 'path'
+import { isActorScene } from '@/lib/scene-assembler'
+import { getSceneCapabilities, generateDirectorPrompt } from '@/lib/prompt-generator'
+
+const SCENES_DIR = join(process.cwd(), 'scenes')
 
 export async function POST(req: NextRequest) {
-  const { prompt, mode } = (await req.json()) as { prompt: string; mode?: string }
+  const { prompt, mode, scene } = (await req.json()) as {
+    prompt: string
+    mode?: string
+    scene?: string
+  }
 
-  // Pick prompt file based on mode
-  const promptFile = mode === 'scene' ? 'director-scene.md' : 'director-classic.md'
-  const systemPrompt = await readFile(
-    join(process.cwd(), 'prompts', promptFile),
-    'utf-8',
-  )
+  const sceneSlug = scene || 'cat-stage'
+  let systemPrompt: string
+
+  // Try dynamic prompt from actor manifests
+  const scenePath = join(SCENES_DIR, sceneSlug)
+  if (await isActorScene(scenePath)) {
+    const caps = await getSceneCapabilities(scenePath)
+    systemPrompt = generateDirectorPrompt(caps)
+  } else {
+    // Fall back to static prompt file
+    const promptFile = mode === 'scene' ? 'director-scene.md' : 'director-classic.md'
+    systemPrompt = await readFile(
+      join(process.cwd(), 'prompts', promptFile),
+      'utf-8',
+    )
+  }
 
   try {
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -42,7 +60,6 @@ export async function POST(req: NextRequest) {
     const content = data.choices[0].message.content
     const parsed = JSON.parse(content)
 
-    // Handle { script: [...] } or raw array
     const script = Array.isArray(parsed)
       ? parsed
       : parsed.script || parsed.actions || []

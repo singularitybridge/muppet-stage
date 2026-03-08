@@ -124,9 +124,21 @@ function collectOverrides(
     }
 
     // Apply hover state if it targets this ancestor
+    // For hover preview, skip _rest visibility overrides so sibling parts stay visible
     if (hoverState && hoverState.ownerPath === ancestorPath) {
       const overrides = resolveOverridesForPart(ancestor, partId, hoverState.group, hoverState.state)
-      if (overrides) result = { ...result, ...overrides }
+      if (overrides) {
+        const isRestTarget = !ancestor.states?.[hoverState.group]?.[hoverState.state]?.[partId]
+        if (isRestTarget && overrides.visible === false) {
+          // Skip hiding parts via _rest during hover — only preview asset changes
+          const { visible: _, ...withoutVisible } = overrides
+          if (Object.keys(withoutVisible).length > 0) {
+            result = { ...result, ...withoutVisible }
+          }
+        } else {
+          result = { ...result, ...overrides }
+        }
+      }
     }
   }
 

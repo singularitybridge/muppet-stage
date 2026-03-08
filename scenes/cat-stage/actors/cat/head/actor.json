@@ -1,0 +1,149 @@
+{
+  "id": "head",
+  "displayName": "Head",
+  "children": [
+    {
+      "type": "part",
+      "path": "face"
+    },
+    {
+      "type": "part",
+      "path": "eyes-bg"
+    },
+    {
+      "type": "part",
+      "path": "pupils"
+    },
+    {
+      "type": "part",
+      "path": "brow-left"
+    },
+    {
+      "type": "part",
+      "path": "brow-right"
+    }
+  ],
+  "rig": {
+    "module": "./head.ts"
+  },
+  "states": {
+    "expression": {
+      "neutral": {},
+      "happy": {
+        "face": {
+          "asset": "cat-head-happy.png"
+        }
+      },
+      "angry": {
+        "face": {
+          "asset": "cat-head-angry.png"
+        }
+      },
+      "bored": {
+        "face": {
+          "asset": "cat-head-bored.png"
+        }
+      },
+      "surprised": {
+        "face": {
+          "asset": "head-surprised.png"
+        }
+      },
+      "smug": {
+        "face": {
+          "asset": "head-half-closed-eyes.png"
+        }
+      },
+      "content": {
+        "face": {
+          "asset": "head-closed-eyes.png"
+        }
+      }
+    },
+    "gaze": {
+      "center": {},
+      "up": {
+        "face": {
+          "asset": "head-look-up.png"
+        }
+      },
+      "down": {
+        "face": {
+          "asset": "head-look-down.png"
+        }
+      },
+      "right": {
+        "face": {
+          "asset": "head-right.png"
+        }
+      }
+    },
+    "mouth": {
+      "closed": {},
+      "D": {
+        "face": {
+          "asset": "head-mouth-D.png"
+        }
+      },
+      "E": {
+        "face": {
+          "asset": "head-mouth-E.png"
+        }
+      },
+      "H": {
+        "face": {
+          "asset": "head-mouth-H.png"
+        }
+      }
+    }
+  },
+  "actions": [
+    {
+      "name": "setState",
+      "description": "Set a state group to a specific value",
+      "params": {
+        "group": {
+          "type": "string",
+          "enum": [
+            "expression",
+            "gaze",
+            "mouth"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "name": "nod",
+      "description": "Nod the head up and down",
+      "params": {
+        "speed": {
+          "type": "string",
+          "enum": [
+            "slow",
+            "normal",
+            "fast"
+          ],
+          "default": "normal"
+        }
+      }
+    },
+    {
+      "name": "shake",
+      "description": "Shake the head side to side",
+      "params": {
+        "speed": {
+          "type": "string",
+          "enum": [
+            "slow",
+            "normal",
+            "fast"
+          ],
+          "default": "normal"
+        }
+      }
+    }
+  ]
+}

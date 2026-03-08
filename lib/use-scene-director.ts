@@ -3,16 +3,13 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { PHONEME_TO_MOUTH, type ScenePuppetState } from '@/lib/scene-types'
 
-// Emotions match headVariants keys in scene.json
-export type SceneEmotion =
-  | 'neutral' | 'happy' | 'angry' | 'bored' | 'surprised'
-  | 'smug' | 'content' | 'looking-up' | 'looking-down' | 'looking-right'
-
 export type SceneAction =
   | { type: 'moveTo'; x: number; ms: number }
-  | { type: 'emotion'; value: SceneEmotion }
   | { type: 'say'; text: string }
   | { type: 'wait'; ms: number }
+  | { type: 'setState'; target: string; group: string; value: string }
+  // Legacy aliases — kept for backward compat with existing scripts
+  | { type: 'emotion'; value: string }
   | { type: 'background'; value: string }
 
 interface Phoneme { start: number; end: number; value: string; open: number }
@@ -25,6 +22,7 @@ const INITIAL: ScenePuppetState = {
   isWalking: false,
   isTalking: false,
   spokenText: '',
+  states: {},
 }
 
 function eio(t: number) { return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t }
@@ -72,12 +70,40 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
           break
         }
 
+        case 'setState':
+          set(p => ({
+            ...p,
+            states: {
+              ...p.states,
+              [action.target]: {
+                ...p.states[action.target],
+                [action.group]: action.value,
+              },
+            },
+          }))
+          break
+
+        // Legacy aliases
         case 'emotion':
-          set(p => ({ ...p, emotion: action.value }))
+          set(p => ({
+            ...p,
+            emotion: action.value,
+            states: {
+              ...p.states,
+              'cat.head': { ...p.states['cat.head'], expression: action.value },
+            },
+          }))
           break
 
         case 'background':
-          set(p => ({ ...p, bgVariant: action.value }))
+          set(p => ({
+            ...p,
+            bgVariant: action.value,
+            states: {
+              ...p.states,
+              background: { ...p.states.background, scene: action.value },
+            },
+          }))
           break
 
         case 'say': {
@@ -108,7 +134,6 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
             const audio = new Audio(blobUrl)
             audio.play().catch(console.warn)
 
-            // Schedule mouth shape changes from phoneme data
             phonemes.forEach(cue => {
               const mouth = PHONEME_TO_MOUTH[cue.value] ?? ''
               timers.push(setTimeout(() => {
@@ -125,7 +150,6 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
 
             URL.revokeObjectURL(blobUrl)
           } else {
-            // Fallback: cycle through mouth shapes
             const shapes = ['', 'D', 'E', 'D', 'H', 'E', 'D', '']
             const t0 = performance.now()
             await new Promise<void>(resolve => {

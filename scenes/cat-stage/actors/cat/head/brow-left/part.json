@@ -1,0 +1,11 @@
+{
+  "id": "brow-left",
+  "asset": "eye-brow-left.png",
+  "x": 415,
+  "y": 220,
+  "width": 12,
+  "height": 10,
+  "z": 8,
+  "visible": true,
+  "locked": false
+}

@@ -1,0 +1,29 @@
+{
+  "id": "cat",
+  "displayName": "Cat",
+  "children": [
+    {
+      "type": "part",
+      "path": "tail"
+    },
+    {
+      "type": "part",
+      "path": "legs"
+    },
+    {
+      "type": "part",
+      "path": "body"
+    },
+    {
+      "type": "actor",
+      "path": "head"
+    }
+  ],
+  "rig": {
+    "module": "./cat.ts",
+    "config": {
+      "swayFreq": 0.14,
+      "breathFreq": 0.13
+    }
+  }
+}

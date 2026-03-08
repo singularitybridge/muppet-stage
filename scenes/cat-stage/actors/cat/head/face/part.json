@@ -1,0 +1,15 @@
+{
+  "id": "face",
+  "asset": "cat-head-edited.png",
+  "x": 379,
+  "y": 180,
+  "width": 113,
+  "height": 94,
+  "z": 6,
+  "visible": true,
+  "locked": false,
+  "pivot": [
+    0.549,
+    0.871
+  ]
+}

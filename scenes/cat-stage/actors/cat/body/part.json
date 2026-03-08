@@ -1,0 +1,15 @@
+{
+  "id": "body",
+  "asset": "cat-body-update.png",
+  "x": 396,
+  "y": 255,
+  "width": 84,
+  "height": 148,
+  "z": 3,
+  "visible": true,
+  "locked": false,
+  "pivot": [
+    0.496,
+    0.698
+  ]
+}

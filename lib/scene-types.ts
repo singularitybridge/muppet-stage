@@ -106,6 +106,8 @@ export interface ScenePuppetState {
   isWalking: boolean
   isTalking: boolean
   spokenText: string
+  /** Generic state store set by director setState actions. nodePath → { group: value } */
+  states: Record<string, Record<string, string>>
 }
 
 // Rhubarb phonemes → mouth variant keys

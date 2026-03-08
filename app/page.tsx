@@ -37,7 +37,7 @@ const STAGES = [
     preview: (
       <div className="w-full h-full flex items-center justify-center overflow-hidden rounded">
         <img
-          src="/scenes/cat-stage/assets/cat-scene-bg.png"
+          src="/api/scenes/cat-stage/assets/background/assets/cat-scene-bg.png"
           alt="Cat stage preview"
           className="w-full h-full object-cover"
         />

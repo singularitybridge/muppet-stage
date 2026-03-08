@@ -1,0 +1,11 @@
+{
+  "id": "eyes-bg",
+  "asset": "eyes-fill.png",
+  "x": 416,
+  "y": 222,
+  "width": 36,
+  "height": 20,
+  "z": 4,
+  "visible": true,
+  "locked": false
+}

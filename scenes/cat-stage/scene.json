@@ -1,0 +1,17 @@
+{
+  "name": "Cat Stage",
+  "canvas": {
+    "width": 960,
+    "height": 540
+  },
+  "assembly": [
+    {
+      "type": "part",
+      "path": "background"
+    },
+    {
+      "type": "actor",
+      "path": "actors/cat"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "id": "legs",
+  "asset": "cat-legs.png",
+  "x": 380,
+  "y": 380,
+  "width": 108,
+  "height": 128,
+  "z": 2,
+  "visible": true,
+  "locked": false,
+  "pivot": [
+    0.526,
+    0.046
+  ]
+}

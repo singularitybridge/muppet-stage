@@ -1,0 +1,15 @@
+{
+  "id": "tail",
+  "asset": "cat-tail.png",
+  "x": 437,
+  "y": 364,
+  "width": 68,
+  "height": 81,
+  "z": 1,
+  "visible": true,
+  "locked": false,
+  "pivot": [
+    0.13,
+    0.134
+  ]
+}

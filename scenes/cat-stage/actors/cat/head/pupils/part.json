@@ -1,0 +1,11 @@
+{
+  "id": "pupils",
+  "asset": "head-pupils.png",
+  "x": 424,
+  "y": 226,
+  "width": 27,
+  "height": 11,
+  "z": 5,
+  "visible": true,
+  "locked": false
+}

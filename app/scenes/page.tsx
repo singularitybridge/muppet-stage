@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactCrop, { type Crop } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import {
-  ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, Image, Layers, Loader2,
+  ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, Gamepad2, Image, Layers, Loader2,
   Lock, Minus, Moon, Move, Pencil, Pipette, Plus, RotateCcw, RotateCw, Save, Scissors, Search, Sparkles, Sun, Trash2, Unlock, Wand2, X,
 } from 'lucide-react'
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
@@ -38,6 +38,7 @@ const SCENE_SLUG = 'cat-stage'
 export default function ScenesPage() {
   const [config, setConfig] = useState<SceneConfig | null>(null)
   const [assets, setAssets] = useState<string[]>([])
+  const [actorNodePaths, setActorNodePaths] = useState<Set<string>>(new Set())
   const [mode, setMode] = useState<Mode>('compose')
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -140,6 +141,7 @@ export default function ScenesPage() {
       .then(data => {
         if (data.config) setConfig(data.config)
         if (data.assets) setAssets(data.assets)
+        if (data.actorNodePaths) setActorNodePaths(new Set(data.actorNodePaths))
       })
   }, [])
 
@@ -246,7 +248,7 @@ export default function ScenesPage() {
   async function addAssetAsPart(asset: string) {
     if (!config) return
     const img = new window.Image()
-    img.src = `/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    img.src = `/api/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
     await new Promise<void>((resolve) => { img.onload = () => resolve(); img.onerror = () => resolve() })
 
     const w = Math.round((img.naturalWidth || 150) * ASSET_SCALE)
@@ -299,7 +301,7 @@ export default function ScenesPage() {
 
     if (mode === 'duplicate') {
       if (!input) return
-      const src = `/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
+      const src = `/api/scenes/${SCENE_SLUG}/assets/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`
       const dataUrl = await imageToDataUrl(src)
       await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
         method: 'POST',
@@ -436,7 +438,7 @@ export default function ScenesPage() {
     setBgHovered(null)
 
     // Load original image as data URL
-    const imgRes = await fetch(`/scenes/${SCENE_SLUG}/assets/${previewAsset}`)
+    const imgRes = await fetch(`/api/scenes/${SCENE_SLUG}/assets/${previewAsset}`)
     const blob = await imgRes.blob()
     const dataUrl = await new Promise<string>(resolve => {
       const reader = new FileReader()
@@ -522,7 +524,7 @@ export default function ScenesPage() {
     setAiEditResults(aiEditModels.map(m => ({ model: m, loading: true })))
 
     try {
-      const src = `/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+      const src = `/api/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
       const imgDataUrl = await imageToDataUrl(src)
 
       const res = await fetch('/api/ai-edit', {
@@ -570,7 +572,7 @@ export default function ScenesPage() {
     // Load current image (previous result or original asset)
     const src = mwResult || (() => {
       if (!previewAsset) return ''
-      return `/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+      return `/api/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
     })()
     if (!src) return
 
@@ -666,7 +668,7 @@ export default function ScenesPage() {
 
   async function applyRotate() {
     if (!previewAsset || rotateAngle === 0) return
-    const src = `/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+    const src = `/api/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
     const imgDataUrl = await imageToDataUrl(src)
 
     const img = new window.Image()
@@ -713,7 +715,7 @@ export default function ScenesPage() {
   async function cfSampleAndFill(clickX: number, clickY: number) {
     const src = cfResult || (() => {
       if (!previewAsset) return ''
-      return `/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+      return `/api/scenes/${SCENE_SLUG}/assets/${previewAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
     })()
     if (!src) return
 
@@ -875,7 +877,12 @@ export default function ScenesPage() {
   const resolvedParts = config ? flattenTree(config, activeStates, hoverState) : []
   const selectedNode = selectedPath ? findNodeByPath(config.nodes, selectedPath) : undefined
   const selectedPartData = selectedNode?.type === 'part' ? selectedNode : undefined
-  const assetBase = `/scenes/${SCENE_SLUG}/assets`
+  const assetBase = `/api/scenes/${SCENE_SLUG}/assets`
+
+  // Extract just the filename from a scene-relative asset path
+  function assetDisplayName(asset: string): string {
+    return asset.split('/').pop() || asset
+  }
 
   // Find which part node owns a given asset
   function getPartForAsset(asset: string): { part: PartNode; path: string } | undefined {
@@ -958,6 +965,7 @@ export default function ScenesPage() {
                 {getNodeEntries(config.nodes).map(({ node, path, depth }) => {
                   const isGroup = node.type === 'group'
                   const isPart = node.type === 'part'
+                  const isActor = isGroup && actorNodePaths.has(path)
                   const isSelected = selectedPath === path
                   return (
                     <div
@@ -968,7 +976,9 @@ export default function ScenesPage() {
                       style={{ paddingLeft: `${8 + depth * 16}px` }}
                     >
                       {isGroup ? (
-                        <Layers className="w-3 h-3 text-white/45 shrink-0" />
+                        isActor
+                          ? <Gamepad2 className="w-3.5 h-3.5 text-blue-400/70 shrink-0" />
+                          : <Layers className="w-3 h-3 text-white/45 shrink-0" />
                       ) : (
                         <div className="w-8 h-8 rounded bg-white/[0.04] overflow-hidden shrink-0 flex items-center justify-center">
                           {isPart && node.visible && (
@@ -978,7 +988,7 @@ export default function ScenesPage() {
                       )}
                       <div className="flex-1 min-w-0">
                         <div className="truncate font-medium">{node.id}</div>
-                        {isGroup && <div className="text-[10px] text-white/40">group</div>}
+                        {isGroup && <div className="text-[10px] text-white/40">{isActor ? 'actor' : 'group'}</div>}
                       </div>
                       {isPart && (
                         <>
@@ -1028,7 +1038,7 @@ export default function ScenesPage() {
                   </div>
                 </div>
               <div className="p-2 grid grid-cols-2 gap-2">
-                {assets.filter(a => !assetSearch || a.toLowerCase().includes(assetSearch.toLowerCase())).map(asset => {
+                {assets.filter(a => !assetSearch || assetDisplayName(a).toLowerCase().includes(assetSearch.toLowerCase())).map(asset => {
                   const inScene = resolvedParts.some(p => p.asset === asset)
                   const isPreview = previewAsset === asset
                   return (
@@ -1043,7 +1053,7 @@ export default function ScenesPage() {
                       >
                         <img src={`${assetBase}/${asset}`} alt={asset} className="w-full h-full object-contain p-1" />
                       </div>
-                      <div className="mt-1 text-[10px] text-white/60 truncate px-0.5">{asset}</div>
+                      <div className="mt-1 text-[10px] text-white/60 truncate px-0.5">{assetDisplayName(asset)}</div>
                       {inScene && (
                         <div className="absolute top-1 right-1 text-[8px] bg-green-500/20 text-green-400/70 px-1 py-0.5 rounded">
                           in scene
@@ -1061,7 +1071,7 @@ export default function ScenesPage() {
           {mode === 'assets' && previewAsset && (
             <div className="border-t border-white/[0.10] p-3 space-y-2 shrink-0">
               <div className="flex items-center gap-1.5">
-                <div className="text-xs font-semibold text-white/60 truncate flex-1">{previewAsset}</div>
+                <div className="text-xs font-semibold text-white/60 truncate flex-1">{previewAsset ? assetDisplayName(previewAsset) : ''}</div>
                 <button
                   onClick={() => openRenameDialog(previewAsset)}
                   title="Rename"
@@ -1096,7 +1106,7 @@ export default function ScenesPage() {
                 </button>
                 <a
                   href={`${assetBase}/${previewAsset}`}
-                  download={previewAsset}
+                  download={previewAsset ? assetDisplayName(previewAsset) : ''}
                   title="Download"
                   className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium
                              bg-white/[0.04] text-white/60 border border-white/[0.08]
