@@ -75,7 +75,7 @@ export function flattenTree(
           z: node.z,
           visible: (overrides.visible ?? node.visible) && ancestorVisible,
           locked: node.locked || ancestorLocked,
-          pivot: node.pivot,
+          pivot: overrides.pivot ?? node.pivot,
         })
       } else if (node.type === 'group') {
         walk(

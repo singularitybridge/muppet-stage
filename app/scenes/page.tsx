@@ -189,30 +189,6 @@ export default function ScenesPage() {
     }
   }, [aiEditResults])
 
-  // Escape key cancels active tool
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        if (activeTool !== 'none') {
-          setActiveTool('none')
-          setCrop(undefined)
-          setCroppedDataUrl(null)
-          setBgResults([])
-          setBgSelected(null)
-          setBgHovered(null)
-          setAiEditResults([])
-          setAiEditSelected(null)
-          setAiEditError(null)
-          setMwResult(null)
-          setRotateAngle(0)
-          setMirrorAxis(null)
-        }
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activeTool])
-
   // Save scene
   async function handleSave() {
     if (!config) return
@@ -231,11 +207,62 @@ export default function ScenesPage() {
     }
   }
 
+  // Keep a stable ref to handleSave for the keyboard shortcut
+  const handleSaveRef = useRef(handleSave)
+  handleSaveRef.current = handleSave
+
+  // Keyboard shortcuts (Escape, Ctrl+S)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        if (activeTool !== 'none') {
+          setActiveTool('none')
+          setCrop(undefined)
+          setCroppedDataUrl(null)
+          setBgResults([])
+          setBgSelected(null)
+          setBgHovered(null)
+          setAiEditResults([])
+          setAiEditSelected(null)
+          setAiEditError(null)
+          setMwResult(null)
+          setRotateAngle(0)
+          setMirrorAxis(null)
+        }
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+        e.preventDefault()
+        handleSaveRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeTool])
+
   // Update a part node
   const updatePart = useCallback((path: string, patch: Partial<PartNode>) => {
     setConfig(prev => prev ? { ...prev, nodes: patchPartAtPath(prev.nodes, path, patch) } : prev)
     setDirty(true)
   }, [])
+
+  // Update pivot on a state override (for state-specific assets like pointing-up body)
+  function updateStateOverridePivot(ownerPath: string, group: string, state: string, partId: string, pivot: [number, number]) {
+    setConfig(prev => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        nodes: updateNodeAtPath(prev.nodes, ownerPath, node => {
+          if (!node.states?.[group]?.[state]?.[partId]) return node
+          const updatedStates = { ...node.states }
+          updatedStates[group] = { ...updatedStates[group] }
+          updatedStates[group][state] = { ...updatedStates[group][state] }
+          updatedStates[group][state][partId] = { ...updatedStates[group][state][partId], pivot }
+          return { ...node, states: updatedStates }
+        }),
+      }
+    })
+    setDirty(true)
+  }
 
   // Remove node
   function removeNode(path: string) {
@@ -992,12 +1019,31 @@ export default function ScenesPage() {
     return name + ext
   }
 
-  // Find which part node owns a given asset
-  function getPartForAsset(asset: string): { part: PartNode; path: string } | undefined {
+  // Find which part node owns a given asset (checks base asset + state overrides)
+  function getPartForAsset(asset: string): { part: PartNode; path: string; stateInfo?: { ownerPath: string; group: string; state: string; partId: string } } | undefined {
     if (!config) return undefined
     const entries = getNodeEntries(config.nodes)
+    // Direct base asset match
     for (const { node, path } of entries) {
       if (node.type === 'part' && node.asset === asset) return { part: node, path }
+    }
+    // Check state override assets on all nodes
+    for (const { node, path } of entries) {
+      if (!node.states) continue
+      for (const [groupName, group] of Object.entries(node.states)) {
+        for (const [stateName, overrides] of Object.entries(group)) {
+          for (const [partId, override] of Object.entries(overrides)) {
+            if (override.asset === asset) {
+              // Find the target part node
+              const partPath = path ? `${path}.${partId}` : partId
+              const partNode = findNodeByPath(config.nodes, partPath)
+              if (partNode?.type === 'part') {
+                return { part: partNode, path: partPath, stateInfo: { ownerPath: path, group: groupName, state: stateName, partId } }
+              }
+            }
+          }
+        }
+      }
     }
     return undefined
   }
@@ -1440,7 +1486,13 @@ export default function ScenesPage() {
                     {!['ai-edit', 'magic-wand', 'rotate', 'color-fill', 'mirror'].includes(activeTool) && (() => {
                       const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
                       const match = asset ? getPartForAsset(asset) : undefined
-                      const pivot = match?.part.pivot || [0.5, 0.5]
+                      // For state assets, read pivot from the state override if set
+                      const pivot = match?.stateInfo
+                        ? ((() => {
+                            const owner = findNodeByPath(config.nodes, match.stateInfo!.ownerPath)
+                            return owner?.states?.[match.stateInfo!.group]?.[match.stateInfo!.state]?.[match.stateInfo!.partId]?.pivot
+                          })() ?? match.part.pivot ?? [0.5, 0.5])
+                        : (match?.part.pivot || [0.5, 0.5])
                       return (
                         <div
                           className="absolute inset-0 cursor-crosshair"
@@ -1451,7 +1503,10 @@ export default function ScenesPage() {
                             const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
                             const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
                             const pivotVal: [number, number] = [Math.round(px * 1000) / 1000, Math.round(py * 1000) / 1000]
-                            if (match) {
+                            if (match?.stateInfo) {
+                              // Save pivot to the state override
+                              updateStateOverridePivot(match.stateInfo.ownerPath, match.stateInfo.group, match.stateInfo.state, match.stateInfo.partId, pivotVal)
+                            } else if (match) {
                               updatePart(match.path, { pivot: pivotVal })
                             } else if (config) {
                               // Auto-add as part at fixed scale
@@ -1604,8 +1659,12 @@ export default function ScenesPage() {
                 {activeTool !== 'crop' && (() => {
                   const asset = activeTool === 'none' && hoveredAsset ? hoveredAsset : previewAsset
                   const match = asset ? getPartForAsset(asset) : undefined
-                  const pivot = match?.part.pivot || [0.5, 0.5]
-                  const isDefault = !match?.part.pivot
+                  const statePivot = match?.stateInfo ? (() => {
+                    const owner = findNodeByPath(config.nodes, match.stateInfo!.ownerPath)
+                    return owner?.states?.[match.stateInfo!.group]?.[match.stateInfo!.state]?.[match.stateInfo!.partId]?.pivot
+                  })() : undefined
+                  const pivot = statePivot ?? match?.part.pivot ?? [0.5, 0.5]
+                  const isDefault = !statePivot && !match?.part.pivot
                   return (
                     <div className="text-[10px] text-white/40 mt-1 font-mono flex items-center justify-center gap-2">
                       <Crosshair className="w-3 h-3 text-yellow-400/60" />
@@ -1666,6 +1725,9 @@ export default function ScenesPage() {
                       cursor: part.locked ? 'default' : 'move',
                       outline: isSelected ? '2px solid rgba(100,150,255,0.5)' : 'none',
                       outlineOffset: 1,
+                      transformOrigin: part.pivot
+                        ? `${part.pivot[0] * 100}% ${part.pivot[1] * 100}%`
+                        : '50% 50%',
                     }}
                     onClick={(e) => { e.stopPropagation(); setSelectedPath(part.path) }}
                     onMouseDown={(e) => handleCanvasMouseDown(part.path, e)}

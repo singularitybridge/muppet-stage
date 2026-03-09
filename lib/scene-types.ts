@@ -65,7 +65,7 @@ export type StateGroup = Record<string, StateOverrides>
  */
 export type StateOverrides = Record<string, PartOverride>
 
-export type PartOverride = Partial<Pick<PartNode, 'asset' | 'visible' | 'x' | 'y' | 'width' | 'height'>>
+export type PartOverride = Partial<Pick<PartNode, 'asset' | 'visible' | 'x' | 'y' | 'width' | 'height' | 'pivot'>>
 
 // ─── Runtime Types ────────────────────────────────────────────────────────────
 
