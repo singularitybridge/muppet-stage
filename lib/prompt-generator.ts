@@ -136,12 +136,29 @@ export function generateDirectorPrompt(caps: SceneCapabilities): string {
 
   // Built-in stage actions
   lines.push('### moveTo')
-  lines.push('Move the character horizontally on stage.')
+  lines.push('Move a character horizontally on stage.')
   lines.push('```json')
   lines.push('{ "type": "moveTo", "x": 100, "ms": 1200 }')
+  lines.push('{ "type": "moveTo", "target": "mouse", "x": -200, "ms": 2000 }')
   lines.push('```')
-  lines.push('- `x`: horizontal offset from center. 0=center, -300=far left, 300=far right')
+  lines.push('- Without `target`: moves the main character. With `target`: moves a specific actor.')
+  lines.push('- `x`: horizontal offset from base position. 0=origin, -300=far left, 300=far right')
   lines.push('- `ms`: duration in milliseconds (800-2000 typical)')
+  lines.push('')
+
+  lines.push('### camera')
+  lines.push('Control the camera viewport — zoom, pan, follow.')
+  lines.push('```json')
+  lines.push('{ "type": "camera", "mode": "fullFrame", "ms": 500 }')
+  lines.push('{ "type": "camera", "mode": "lookAt", "target": "cat", "zoom": "medium", "ms": 800 }')
+  lines.push('{ "type": "camera", "mode": "lookAt", "target": "mouse", "zoom": "close", "follow": true, "ms": 600 }')
+  lines.push('```')
+  lines.push('- `fullFrame`: reset to show the full stage')
+  lines.push('- `lookAt`: frame the camera on a target actor')
+  lines.push('- `zoom`: `"wide"` (1.3x), `"medium"` (1.8x), `"close"` (2.5x), or a number')
+  lines.push('- `follow`: if true (default), camera tracks the actor as it moves')
+  lines.push('- `ms`: transition duration in milliseconds')
+  lines.push('- Use camera cuts to add cinematic energy — close-ups for dialogue, wide shots for action')
   lines.push('')
 
   lines.push('### say')
@@ -170,6 +187,15 @@ export function generateDirectorPrompt(caps: SceneCapabilities): string {
   lines.push('{ "type": "setState", "target": "<nodePath>", "group": "<group>", "value": "<state>" }')
   lines.push('```')
   lines.push('')
+
+  lines.push('### playSequence')
+  lines.push('Trigger a timed animation sequence (video state). Sets the state, waits for the duration, then resets to idle.')
+  lines.push('```json')
+  lines.push('{ "type": "playSequence", "target": "mouse", "group": "action", "value": "drinking", "ms": 5000 }')
+  lines.push('```')
+  lines.push('- Use this for video-based animation states that should play for a fixed duration and then return to idle.')
+  lines.push('')
+
   lines.push('Available states:')
   lines.push('')
 

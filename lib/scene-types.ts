@@ -65,7 +65,10 @@ export type StateGroup = Record<string, StateOverrides>
  */
 export type StateOverrides = Record<string, PartOverride>
 
-export type PartOverride = Partial<Pick<PartNode, 'asset' | 'visible' | 'x' | 'y' | 'width' | 'height' | 'pivot'>>
+export type PartOverride = Partial<Pick<PartNode, 'asset' | 'visible' | 'x' | 'y' | 'width' | 'height' | 'pivot'>> & {
+  /** If true, video assets loop playback. Default false (play once). */
+  loop?: boolean
+}
 
 // ─── Runtime Types ────────────────────────────────────────────────────────────
 
@@ -86,6 +89,7 @@ export interface ResolvedPart {
   visible: boolean
   locked: boolean
   pivot?: [number, number]
+  loop?: boolean
 }
 
 /** Entry for tree view rendering */
@@ -98,6 +102,19 @@ export interface NodeEntry {
 
 // ─── Puppet State (for animation director) ────────────────────────────────────
 
+/** Camera viewport state */
+export interface CameraState {
+  mode: 'fullFrame' | 'lookAt'
+  /** Actor path to frame (e.g. "cat", "mouse") */
+  target?: string
+  /** Scale factor (1 = full frame, 2.5 = close-up) */
+  zoom: number
+  /** Continuously re-center on target as it moves */
+  follow: boolean
+  /** Transition duration in ms */
+  transitionMs: number
+}
+
 export interface ScenePuppetState {
   x: number
   emotion: string
@@ -108,6 +125,10 @@ export interface ScenePuppetState {
   spokenText: string
   /** Generic state store set by director setState actions. nodePath → { group: value } */
   states: Record<string, Record<string, string>>
+  /** Per-actor positions set by targeted moveTo actions */
+  positions: Record<string, { x: number; y: number }>
+  /** Camera viewport state */
+  camera: CameraState
 }
 
 // Rhubarb phonemes → mouth variant keys

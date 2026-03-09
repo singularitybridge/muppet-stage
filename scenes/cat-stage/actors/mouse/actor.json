@@ -1,0 +1,26 @@
+{
+  "id": "mouse",
+  "displayName": "Mouse",
+  "children": [
+    {
+      "type": "part",
+      "path": "body"
+    }
+  ],
+  "states": {
+    "action": {
+      "idle": {},
+      "drinking": {
+        "mouse-body": {
+          "asset": "mouse-drink.webm"
+        }
+      },
+      "driving": {
+        "mouse-body": {
+          "asset": "mouse-cycle.webm",
+          "loop": true
+        }
+      }
+    }
+  }
+}

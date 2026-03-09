@@ -12,6 +12,10 @@
     {
       "type": "actor",
       "path": "actors/cat"
+    },
+    {
+      "type": "actor",
+      "path": "actors/mouse"
     }
   ]
 }

@@ -1,13 +1,22 @@
 'use client'
 
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { PHONEME_TO_MOUTH, type ScenePuppetState } from '@/lib/scene-types'
+import { PHONEME_TO_MOUTH, type ScenePuppetState, type CameraState } from '@/lib/scene-types'
+
+const ZOOM_PRESETS: Record<string, number> = {
+  wide: 1.3,
+  medium: 1.8,
+  close: 2.5,
+}
 
 export type SceneAction =
-  | { type: 'moveTo'; x: number; ms: number }
+  | { type: 'moveTo'; target?: string; x: number; y?: number; ms: number }
   | { type: 'say'; text: string }
   | { type: 'wait'; ms: number }
   | { type: 'setState'; target: string; group: string; value: string }
+  | { type: 'playSequence'; target: string; group: string; value: string; ms: number }
+  | { type: 'camera'; mode: 'fullFrame'; ms?: number }
+  | { type: 'camera'; mode: 'lookAt'; target: string; zoom?: number | 'wide' | 'medium' | 'close'; follow?: boolean; ms?: number }
   | { type: 'bgMusic'; src: string; volume?: number }
   | { type: 'stopMusic'; fadeMs?: number }
   // Legacy aliases — kept for backward compat with existing scripts
@@ -15,6 +24,13 @@ export type SceneAction =
   | { type: 'background'; value: string }
 
 interface Phoneme { start: number; end: number; value: string; open: number }
+
+const DEFAULT_CAMERA: CameraState = {
+  mode: 'fullFrame',
+  zoom: 1,
+  follow: false,
+  transitionMs: 500,
+}
 
 const INITIAL: ScenePuppetState = {
   x: 0,
@@ -25,6 +41,8 @@ const INITIAL: ScenePuppetState = {
   isTalking: false,
   spokenText: '',
   states: {},
+  positions: {},
+  camera: DEFAULT_CAMERA,
 }
 
 function eio(t: number) { return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t }
@@ -64,12 +82,31 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
 
       switch (action.type) {
         case 'moveTo': {
-          const x0 = ref.current.x
-          set(p => ({ ...p, isWalking: true }))
-          await tween(action.ms, t => {
-            set(p => ({ ...p, x: lerp(x0, action.x, t) }))
-          })
-          set(p => ({ ...p, isWalking: false }))
+          if (action.target) {
+            // Targeted moveTo — moves a specific actor via positions store
+            const pos0 = ref.current.positions[action.target] || { x: 0, y: 0 }
+            const targetY = action.y ?? pos0.y
+            await tween(action.ms, t => {
+              set(p => ({
+                ...p,
+                positions: {
+                  ...p.positions,
+                  [action.target!]: {
+                    x: lerp(pos0.x, action.x, t),
+                    y: lerp(pos0.y, targetY, t),
+                  },
+                },
+              }))
+            })
+          } else {
+            // Legacy moveTo — moves the main character via puppetState.x
+            const x0 = ref.current.x
+            set(p => ({ ...p, isWalking: true }))
+            await tween(action.ms, t => {
+              set(p => ({ ...p, x: lerp(x0, action.x, t) }))
+            })
+            set(p => ({ ...p, isWalking: false }))
+          }
           break
         }
 
@@ -85,6 +122,54 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
             },
           }))
           break
+
+        case 'playSequence':
+          // Set state (triggers video asset swap), wait for duration, reset to idle
+          set(p => ({
+            ...p,
+            states: {
+              ...p.states,
+              [action.target]: {
+                ...p.states[action.target],
+                [action.group]: action.value,
+              },
+            },
+          }))
+          await sleep(action.ms)
+          set(p => ({
+            ...p,
+            states: {
+              ...p.states,
+              [action.target]: {
+                ...p.states[action.target],
+                [action.group]: 'idle',
+              },
+            },
+          }))
+          break
+
+        case 'camera': {
+          if (action.mode === 'fullFrame') {
+            set(p => ({
+              ...p,
+              camera: { mode: 'fullFrame', zoom: 1, follow: false, transitionMs: action.ms ?? 500 },
+            }))
+          } else {
+            const rawZoom = action.zoom ?? 'medium'
+            const zoom = typeof rawZoom === 'string' ? (ZOOM_PRESETS[rawZoom] ?? 1.8) : rawZoom
+            set(p => ({
+              ...p,
+              camera: {
+                mode: 'lookAt',
+                target: action.target,
+                zoom,
+                follow: action.follow ?? true,
+                transitionMs: action.ms ?? 600,
+              },
+            }))
+          }
+          break
+        }
 
         // Legacy aliases
         case 'emotion':

@@ -1,0 +1,15 @@
+{
+  "id": "mouse-body",
+  "asset": "mishka-mouse.png",
+  "x": 724,
+  "y": 370,
+  "width": 120,
+  "height": 139,
+  "z": 5,
+  "visible": true,
+  "locked": false,
+  "pivot": [
+    0.5,
+    0.85
+  ]
+}

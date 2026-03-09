@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import ReactCrop, { type Crop } from 'react-image-crop'
 import 'react-image-crop/dist/ReactCrop.css'
 import {
-  ArrowLeft, Check, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, FlipHorizontal2, Gamepad2, Image, Layers, Loader2,
-  Lock, Minus, Moon, Move, Pencil, Pipette, Plus, RotateCcw, RotateCw, Save, Scissors, Search, Sparkles, Sun, Trash2, Unlock, Wand2, X,
+  ArrowLeft, ArrowRight, Camera, Check, Clock, Copy, Crosshair, Crop as CropIcon, Download, Eye, EyeOff, Film, FlipHorizontal2,
+  Gamepad2, Image, Layers, Loader2, Lock, MessageSquare, Minus, Moon, Move, Music, Palette, Pencil, Pipette,
+  Play, Plus, RotateCcw, RotateCw, Save, Scissors, Search, Sparkles, Sun, Trash2, Unlock, VolumeX, Wand2, X,
 } from 'lucide-react'
 import { BG_MODELS, type BgModel, type BgResult } from '@/lib/bg-removal'
 import { imageToDataUrl } from '@/lib/region-clear'
@@ -18,10 +19,12 @@ import {
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import type { SceneConfig, PartNode, ActiveStates } from '@/lib/scene-types'
+import type { SceneAction } from '@/lib/use-scene-director'
+import { DEFAULT_SCRIPT } from '@/lib/default-script'
 import { flattenTree, getNodeEntries, findNodeByPath, updateNodeAtPath, patchPartAtPath, removeNodeAtPath, addNodeAtPath, getStatesForPath, getStateAssets } from '@/lib/scene-utils'
 
 type Mode = 'assets' | 'compose'
-type Tool = 'none' | 'bg-removal' | 'crop' | 'ai-edit' | 'magic-wand' | 'rotate' | 'color-fill' | 'mirror'
+type Tool = 'none' | 'bg-removal' | 'crop' | 'ai-edit' | 'magic-wand' | 'rotate' | 'color-fill' | 'mirror' | 'video-bg'
 
 interface AiEditResult {
   model: string
@@ -46,6 +49,7 @@ export default function ScenesPage() {
   const [cacheBust, setCacheBust] = useState(0)
   const [dirty, setDirty] = useState(false)
   const [previewAsset, setPreviewAsset] = useState<string | null>(null)
+  const [rightTab, setRightTab] = useState<'inspector' | 'script'>('inspector')
 
   // Theme
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
@@ -116,6 +120,14 @@ export default function ScenesPage() {
   const [cfColor, setCfColor] = useState<string | null>(null)
   const [cfResult, setCfResult] = useState<string | null>(null)
 
+  // Video BG removal state
+  const [vbgRunning, setVbgRunning] = useState(false)
+  const [vbgKeyColor, setVbgKeyColor] = useState('000000')
+  const [vbgSimilarity, setVbgSimilarity] = useState(0.1)
+  const [vbgBlend, setVbgBlend] = useState(0.1)
+  const [vbgResult, setVbgResult] = useState<string | null>(null) // base64 webm
+  const [vbgError, setVbgError] = useState<string | null>(null)
+
   // Crop state
   const [crop, setCrop] = useState<Crop>()
   const [croppedDataUrl, setCroppedDataUrl] = useState<string | null>(null)
@@ -127,6 +139,14 @@ export default function ScenesPage() {
   // State system (replaces head/mouth preview)
   const [activeStates, setActiveStates] = useState<ActiveStates>({})
   const [hoverState, setHoverState] = useState<{ ownerPath: string; group: string; state: string } | null>(null)
+
+  // Editor camera state (for script action preview)
+  const [editorCamera, setEditorCamera] = useState<{
+    mode: 'fullFrame' | 'lookAt'
+    target?: string
+    zoom: number
+    follow?: boolean
+  }>({ mode: 'fullFrame', zoom: 1 })
 
   // Asset hover preview
   const [hoveredAsset, setHoveredAsset] = useState<string | null>(null)
@@ -904,6 +924,66 @@ export default function ScenesPage() {
     setActiveTool('none')
   }
 
+  // ── Video BG Removal ──────────────────────────────────────────────────────
+
+  async function runVideoBgRemoval() {
+    if (!previewAsset || vbgRunning) return
+    setVbgRunning(true)
+    setVbgResult(null)
+    setVbgError(null)
+
+    try {
+      // Fetch the video as base64
+      const res = await fetch(`${assetBase}/${previewAsset}`)
+      const blob = await res.blob()
+      const arrayBuf = await blob.arrayBuffer()
+      const base64 = btoa(String.fromCharCode(...new Uint8Array(arrayBuf)))
+      const mimeType = blob.type || 'video/mp4'
+
+      const apiRes = await fetch('/api/video-bg-remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          videoBase64: base64,
+          mimeType,
+          keyColor: vbgKeyColor,
+          similarity: vbgSimilarity,
+          blend: vbgBlend,
+        }),
+      })
+      const data = await apiRes.json()
+      if (data.error) throw new Error(data.error)
+      setVbgResult(data.videoBase64)
+    } catch (err: any) {
+      setVbgError(err.message || 'Video BG removal failed')
+    } finally {
+      setVbgRunning(false)
+    }
+  }
+
+  async function saveVideoBgResult(asNew: boolean) {
+    if (!vbgResult || !previewAsset) return
+    const dataUrl = `data:video/webm;base64,${vbgResult}`
+    const newFilename = previewAsset.replace(/\.[^.]+$/, '.webm')
+
+    if (asNew) {
+      openSaveAsNewDialog(dataUrl, 'alpha')
+      return
+    }
+
+    await fetch(`/api/scenes/${SCENE_SLUG}/save-asset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: newFilename, dataUrl }),
+    })
+
+    const data = await fetch(`/api/scenes/${SCENE_SLUG}`).then(r => r.json())
+    if (data.assets) setAssets(data.assets)
+    setCacheBust(Date.now())
+    setVbgResult(null)
+    setActiveTool('none')
+  }
+
   // ── Crop ────────────────────────────────────────────────────────────────────
 
   const cropMetaRef = useRef<{ origW: number; origH: number; pixelX: number; pixelY: number; pixelW: number; pixelH: number } | null>(null)
@@ -991,6 +1071,35 @@ export default function ScenesPage() {
     // Asset hover preview (only when no tool is active)
     const displayAsset = (activeTool === 'none' && hoveredAsset) || previewAsset
     return `${assetBase}/${displayAsset}${cacheBust ? `?v=${cacheBust}` : ''}`
+  }
+
+  // ── Script action execution ─────────────────────────────────────────────────
+
+  const ZOOM_PRESETS: Record<string, number> = { wide: 1.3, medium: 1.8, close: 2.5 }
+
+  function handleExecuteAction(action: SceneAction) {
+    switch (action.type) {
+      case 'setState': {
+        setActiveStates(prev => {
+          const copy = { ...prev }
+          if (!copy[action.target]) copy[action.target] = {}
+          copy[action.target] = { ...copy[action.target], [action.group]: action.value }
+          return copy
+        })
+        break
+      }
+      case 'camera': {
+        if (action.mode === 'fullFrame') {
+          setEditorCamera({ mode: 'fullFrame', zoom: 1 })
+        } else {
+          const zoom = typeof action.zoom === 'string'
+            ? (ZOOM_PRESETS[action.zoom] || 1)
+            : (action.zoom || 1)
+          setEditorCamera({ mode: 'lookAt', target: action.target, zoom, follow: action.follow })
+        }
+        break
+      }
+    }
   }
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -1166,6 +1275,37 @@ export default function ScenesPage() {
                     </div>
                   )
                 })}
+                {/* Camera (virtual scene object) */}
+                <div
+                  onClick={() => {
+                    setSelectedPath(null)
+                    setRightTab('script')
+                  }}
+                  className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors
+                    ${editorCamera.mode === 'lookAt'
+                      ? 'bg-purple-500/10 text-purple-300/80'
+                      : 'text-white/40 hover:bg-white/[0.04] hover:text-white/60'}`}
+                  style={{ paddingLeft: '8px' }}
+                >
+                  <Camera className="w-3.5 h-3.5 text-purple-400/70 shrink-0" />
+                  <div className="flex-1 min-w-0">
+                    <div className="truncate font-medium">camera</div>
+                    <div className="text-[10px] text-white/40">
+                      {editorCamera.mode === 'fullFrame'
+                        ? 'full frame'
+                        : `${editorCamera.target} ${editorCamera.zoom.toFixed(1)}x`}
+                    </div>
+                  </div>
+                  {editorCamera.mode === 'lookAt' && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setEditorCamera({ mode: 'fullFrame', zoom: 1 }) }}
+                      className="text-purple-300/50 hover:text-purple-300 transition-colors"
+                      title="Reset to full frame"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               /* ── Assets grid ── */
@@ -1205,7 +1345,18 @@ export default function ScenesPage() {
                         onMouseEnter={() => previewAsset && setHoveredAsset(asset)}
                         onMouseLeave={() => setHoveredAsset(null)}
                       >
-                        <img src={`${assetBase}/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`} alt={asset} className="w-full h-full object-contain p-1" />
+                        {/\.(mp4|webm|mov)$/i.test(asset) ? (
+                          <video
+                            src={`${assetBase}/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`}
+                            autoPlay
+                            loop
+                            muted
+                            playsInline
+                            className="w-full h-full object-contain p-1"
+                          />
+                        ) : (
+                          <img src={`${assetBase}/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`} alt={asset} className="w-full h-full object-contain p-1" />
+                        )}
                       </div>
                       <div className="mt-1 text-[10px] text-white/60 truncate px-0.5">{assetDisplayName(asset)}</div>
                       {inScene && (
@@ -1429,6 +1580,16 @@ export default function ScenesPage() {
                           maxHeight="calc(100vh - 280px)"
                         />
                       </div>
+                    ) : /\.(mp4|webm|mov)$/i.test(previewAsset) && activeTool === 'none' && !bgResults.length && !mwResult && !cfResult && !croppedDataUrl ? (
+                      <video
+                        src={getPreviewSrc()}
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        className="block max-w-full"
+                        style={{ maxHeight: 'calc(100vh - 220px)' }}
+                      />
                     ) : (
                       <img
                         ref={previewImgRef}
@@ -1732,12 +1893,24 @@ export default function ScenesPage() {
                     onClick={(e) => { e.stopPropagation(); setSelectedPath(part.path) }}
                     onMouseDown={(e) => handleCanvasMouseDown(part.path, e)}
                   >
-                    <img
-                      src={`${assetBase}/${part.asset}`}
-                      alt={part.id}
-                      className="w-full h-full object-contain pointer-events-none"
-                      draggable={false}
-                    />
+                    {/\.(mp4|webm|mov)$/i.test(part.asset) ? (
+                      <video
+                        key={part.asset}
+                        src={`${assetBase}/${part.asset}`}
+                        autoPlay
+                        loop={part.loop ?? false}
+                        muted
+                        playsInline
+                        className="w-full h-full object-contain pointer-events-none"
+                      />
+                    ) : (
+                      <img
+                        src={`${assetBase}/${part.asset}`}
+                        alt={part.id}
+                        className="w-full h-full object-contain pointer-events-none"
+                        draggable={false}
+                      />
+                    )}
                     {isSelected && !part.locked && (
                       <div className="absolute -top-5 left-0 text-[9px] text-blue-300/60 whitespace-nowrap flex items-center gap-1">
                         <Move className="w-2.5 h-2.5" />
@@ -1769,86 +1942,176 @@ export default function ScenesPage() {
                   </div>
                 )
               })}
+
+              {/* Camera viewport overlay */}
+              {editorCamera.mode === 'lookAt' && editorCamera.target && (() => {
+                // Find the target part to get its center
+                const targetPart = resolvedParts.find(p =>
+                  p.id === editorCamera.target || p.path.startsWith(editorCamera.target!)
+                )
+                if (!targetPart) return null
+                const canvasW = config.canvas.width
+                const canvasH = config.canvas.height
+                const cx = targetPart.x + targetPart.width / 2
+                const cy = targetPart.y + targetPart.height / 2
+                const z = editorCamera.zoom
+                const viewW = canvasW / z
+                const viewH = canvasH / z
+                const left = cx - viewW / 2
+                const top = cy - viewH / 2
+                return (
+                  <>
+                    {/* Dimmed area outside camera */}
+                    <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 999 }}>
+                      {/* Top bar */}
+                      <div className="absolute left-0 right-0 top-0 bg-black/50" style={{ height: Math.max(0, top) }} />
+                      {/* Bottom bar */}
+                      <div className="absolute left-0 right-0 bottom-0 bg-black/50" style={{ height: Math.max(0, canvasH - top - viewH) }} />
+                      {/* Left bar */}
+                      <div className="absolute bg-black/50" style={{ left: 0, top: Math.max(0, top), width: Math.max(0, left), height: Math.min(viewH, canvasH) }} />
+                      {/* Right bar */}
+                      <div className="absolute bg-black/50" style={{ right: 0, top: Math.max(0, top), width: Math.max(0, canvasW - left - viewW), height: Math.min(viewH, canvasH) }} />
+                    </div>
+                    {/* Camera frame border */}
+                    <div
+                      className="absolute pointer-events-none border-2 border-purple-400/60 rounded-sm"
+                      style={{
+                        left, top, width: viewW, height: viewH,
+                        zIndex: 1000,
+                        boxShadow: '0 0 0 1px rgba(0,0,0,0.3)',
+                      }}
+                    >
+                      <div className="absolute -top-5 left-1 text-[9px] text-purple-300/80 flex items-center gap-1 whitespace-nowrap">
+                        <Camera className="w-3 h-3" />
+                        {editorCamera.target} {editorCamera.zoom.toFixed(1)}x
+                        {editorCamera.follow && <span className="text-purple-300/50">follow</span>}
+                      </div>
+                      {/* Crosshair at center */}
+                      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-4 h-4">
+                        <div className="absolute left-1/2 top-0 bottom-0 w-px bg-purple-400/30 -translate-x-1/2" />
+                        <div className="absolute top-1/2 left-0 right-0 h-px bg-purple-400/30 -translate-y-1/2" />
+                      </div>
+                    </div>
+                  </>
+                )
+              })()}
             </div>
           )}
         </div>
 
-        {/* ── Right: States panel (compose mode) ── */}
-        {mode === 'compose' && selectedPath && (() => {
-          const stateEntries = getStatesForPath(config.nodes, selectedPath)
-          if (stateEntries.length === 0) return null
-          return (
-            <div className="w-72 border-l border-white/[0.10] flex flex-col shrink-0 overflow-y-auto">
-              {stateEntries.map(({ ownerPath, states }) => (
-                Object.entries(states).map(([groupName, stateGroup]) => {
-                  const stateAssets = getStateAssets(findNodeByPath(config.nodes, ownerPath)!, groupName)
-                  const currentState = activeStates[ownerPath]?.[groupName]
-                  return (
-                    <div key={`${ownerPath}.${groupName}`} className="p-3 border-b border-white/[0.10] space-y-2">
-                      <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">
-                        {groupName}
-                        <span className="text-white/25 ml-1 normal-case">({ownerPath.split('.').pop()})</span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {Object.entries(stateGroup).map(([stateName, _overrides]) => {
-                          const asset = stateAssets[stateName]
-                          const isActive = currentState === stateName
-                          const isHover = hoverState?.ownerPath === ownerPath && hoverState?.group === groupName && hoverState?.state === stateName
-                          return (
-                            <button
-                              key={stateName}
-                              onMouseEnter={() => setHoverState({ ownerPath, group: groupName, state: stateName })}
-                              onMouseLeave={() => setHoverState(null)}
-                              onClick={() => {
-                                setActiveStates(prev => {
-                                  const copy = { ...prev }
-                                  if (!copy[ownerPath]) copy[ownerPath] = {}
-                                  copy[ownerPath] = { ...copy[ownerPath] }
-                                  if (copy[ownerPath][groupName] === stateName) {
-                                    delete copy[ownerPath][groupName]
-                                  } else {
-                                    copy[ownerPath][groupName] = stateName
-                                  }
-                                  return copy
-                                })
-                              }}
-                              className={`rounded-lg border overflow-hidden transition-all ${
-                                isActive
-                                  ? 'border-blue-400/50 ring-1 ring-blue-400/20'
-                                  : isHover
-                                    ? 'border-white/[0.15]'
-                                    : 'border-white/[0.10] hover:border-white/[0.15]'
-                              } ${asset ? 'aspect-square' : 'py-1.5 px-2'}`}
-                            >
-                              {asset ? (
-                                <div className="w-full h-full bg-white/[0.06] relative">
-                                  <div className="absolute inset-0 opacity-[0.04]" style={{
-                                    backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
-                                    backgroundSize: '8px 8px',
-                                  }} />
-                                  <img src={`${assetBase}/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`} alt={stateName} className="relative w-full h-full object-contain" />
-                                </div>
-                              ) : (
-                                <span className="text-[10px] text-white/50">{stateName}</span>
-                              )}
-                            </button>
-                          )
-                        })}
-                      </div>
-                      <div className="text-[10px] text-white/45 text-center">
-                        {currentState || 'default'}
-                      </div>
-                    </div>
-                  )
-                })
-              ))}
-            </div>
-          )
-        })()}
+        {/* ── Right panel (always visible, tabbed) ── */}
+        <div className="w-72 border-l border-white/[0.10] flex flex-col shrink-0">
+          {/* Tab bar */}
+          <div className="flex border-b border-white/[0.10] shrink-0">
+            <button
+              onClick={() => setRightTab('inspector')}
+              className={`flex-1 py-2.5 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors
+                ${rightTab === 'inspector' ? 'text-white/80 bg-white/[0.04]' : 'text-white/45 hover:text-white/65'}`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              Inspector
+            </button>
+            <button
+              onClick={() => setRightTab('script')}
+              className={`flex-1 py-2.5 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors
+                ${rightTab === 'script' ? 'text-white/80 bg-white/[0.04]' : 'text-white/45 hover:text-white/65'}`}
+            >
+              <Play className="w-3.5 h-3.5" />
+              Script
+            </button>
+          </div>
 
-        {/* ── Right: Tools panel (assets mode) ── */}
-        {showToolsPanel && (
-          <div className="w-72 border-l border-white/[0.10] flex flex-col shrink-0">
+          {rightTab === 'script' ? (
+            <ScriptViewer script={DEFAULT_SCRIPT} onExecute={handleExecuteAction} />
+          ) : (
+            <>
+              {/* States panel (compose mode with selection) */}
+              {mode === 'compose' && selectedPath && (() => {
+                const stateEntries = getStatesForPath(config.nodes, selectedPath)
+                if (stateEntries.length === 0) return null
+                return (
+                  <div className="flex-1 overflow-y-auto">
+                    {stateEntries.map(({ ownerPath, states }) => (
+                      Object.entries(states).map(([groupName, stateGroup]) => {
+                        const stateAssets = getStateAssets(findNodeByPath(config.nodes, ownerPath)!, groupName)
+                        const currentState = activeStates[ownerPath]?.[groupName]
+                        return (
+                          <div key={`${ownerPath}.${groupName}`} className="p-3 border-b border-white/[0.10] space-y-2">
+                            <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">
+                              {groupName}
+                              <span className="text-white/25 ml-1 normal-case">({ownerPath.split('.').pop()})</span>
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {Object.entries(stateGroup).map(([stateName, _overrides]) => {
+                                const asset = stateAssets[stateName]
+                                const isActive = currentState === stateName
+                                const isHover = hoverState?.ownerPath === ownerPath && hoverState?.group === groupName && hoverState?.state === stateName
+                                return (
+                                  <button
+                                    key={stateName}
+                                    onMouseEnter={() => setHoverState({ ownerPath, group: groupName, state: stateName })}
+                                    onMouseLeave={() => setHoverState(null)}
+                                    onClick={() => {
+                                      setActiveStates(prev => {
+                                        const copy = { ...prev }
+                                        if (!copy[ownerPath]) copy[ownerPath] = {}
+                                        copy[ownerPath] = { ...copy[ownerPath] }
+                                        if (copy[ownerPath][groupName] === stateName) {
+                                          delete copy[ownerPath][groupName]
+                                        } else {
+                                          copy[ownerPath][groupName] = stateName
+                                        }
+                                        return copy
+                                      })
+                                    }}
+                                    className={`rounded-lg border overflow-hidden transition-all ${
+                                      isActive
+                                        ? 'border-blue-400/50 ring-1 ring-blue-400/20'
+                                        : isHover
+                                          ? 'border-white/[0.15]'
+                                          : 'border-white/[0.10] hover:border-white/[0.15]'
+                                    } ${asset ? 'aspect-square' : 'py-1.5 px-2'}`}
+                                  >
+                                    {asset ? (
+                                      <div className="w-full h-full bg-white/[0.06] relative">
+                                        <div className="absolute inset-0 opacity-[0.04]" style={{
+                                          backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
+                                          backgroundSize: '8px 8px',
+                                        }} />
+                                        {/\.(mp4|webm|mov)$/i.test(asset) ? (
+                                          <video
+                                            src={`${assetBase}/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`}
+                                            autoPlay
+                                            loop
+                                            muted
+                                            playsInline
+                                            className="relative w-full h-full object-contain"
+                                          />
+                                        ) : (
+                                          <img src={`${assetBase}/${asset}${cacheBust ? `?v=${cacheBust}` : ''}`} alt={stateName} className="relative w-full h-full object-contain" />
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span className="text-[10px] text-white/50">{stateName}</span>
+                                    )}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                            <div className="text-[10px] text-white/45 text-center">
+                              {currentState || 'default'}
+                            </div>
+                          </div>
+                        )
+                      })
+                    ))}
+                  </div>
+                )
+              })()}
+
+              {/* Tools panel (assets mode with preview) */}
+              {showToolsPanel && (
+                <div className="flex-1 flex flex-col overflow-hidden">
             {/* Tool selector buttons */}
             <div className="p-3 border-b border-white/[0.10] space-y-2 shrink-0">
               <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Tools</div>
@@ -1978,6 +2241,30 @@ export default function ScenesPage() {
                   Mirror
                 </button>
               </div>
+              {/* Video BG Remove — only for video assets */}
+              {previewAsset && /\.(mp4|webm|mov)$/i.test(previewAsset) && (
+                <div className="flex gap-2 mt-1">
+                  <button
+                    onClick={() => {
+                      setActiveTool(activeTool === 'video-bg' ? 'none' : 'video-bg')
+                      setBgResults([]); setBgSelected(null); setBgHovered(null)
+                      setCrop(undefined); setCroppedDataUrl(null)
+                      setMwResult(null); setRotateAngle(0); setMirrorAxis(null)
+                      setCfColor(null); setCfResult(null)
+                      setAiEditResults([]); setAiEditSelected(null)
+                      setVbgResult(null); setVbgError(null)
+                    }}
+                    className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                               border transition-colors
+                               ${activeTool === 'video-bg'
+                                 ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-300'
+                                 : 'bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white/80 hover:bg-white/[0.08]'}`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    Video BG
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* ── BG Removal panel ── */}
@@ -2545,8 +2832,171 @@ export default function ScenesPage() {
                 </div>
               </div>
             )}
-          </div>
-        )}
+
+            {/* ── Video BG Removal panel ── */}
+            {activeTool === 'video-bg' && (
+              <div className="flex-1 flex flex-col overflow-hidden">
+                <div className="flex-1 overflow-y-auto p-3 space-y-3">
+                  <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Video BG Remove</div>
+                  <p className="text-[10px] text-white/45">
+                    Remove a solid-color background from video, converting to WebM with alpha transparency.
+                    Uses ffmpeg colorkey filter.
+                  </p>
+
+                  {/* Key color */}
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] text-white/45">Key color</div>
+                    <div className="flex gap-2 items-center">
+                      <div className="w-6 h-6 rounded border border-white/20" style={{ backgroundColor: `#${vbgKeyColor}` }} />
+                      <div className="flex gap-1">
+                        {[
+                          { label: 'Black', color: '000000' },
+                          { label: 'Green', color: '00FF00' },
+                          { label: 'Blue', color: '0000FF' },
+                          { label: 'White', color: 'FFFFFF' },
+                        ].map(p => (
+                          <button
+                            key={p.color}
+                            onClick={() => setVbgKeyColor(p.color)}
+                            className={`text-[9px] px-1.5 py-0.5 rounded border transition-colors
+                              ${vbgKeyColor === p.color
+                                ? 'bg-emerald-500/20 border-emerald-400/30 text-emerald-300'
+                                : 'bg-white/[0.04] border-white/[0.08] text-white/40 hover:text-white/60'}`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Similarity */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-white/45 w-16">Similarity</span>
+                    <input
+                      type="range"
+                      min={0.01}
+                      max={0.5}
+                      step={0.01}
+                      value={vbgSimilarity}
+                      onChange={e => setVbgSimilarity(Number(e.target.value))}
+                      className="flex-1 h-1 accent-emerald-400"
+                    />
+                    <span className="text-[10px] text-white/40 w-8 text-right font-mono">{vbgSimilarity}</span>
+                  </div>
+
+                  {/* Blend */}
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] text-white/45 w-16">Blend</span>
+                    <input
+                      type="range"
+                      min={0.0}
+                      max={0.5}
+                      step={0.01}
+                      value={vbgBlend}
+                      onChange={e => setVbgBlend(Number(e.target.value))}
+                      className="flex-1 h-1 accent-emerald-400"
+                    />
+                    <span className="text-[10px] text-white/40 w-8 text-right font-mono">{vbgBlend}</span>
+                  </div>
+
+                  {/* Run button */}
+                  <button
+                    onClick={runVideoBgRemoval}
+                    disabled={vbgRunning}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                               bg-emerald-500/20 text-emerald-300 border border-emerald-400/20
+                               hover:bg-emerald-500/30 transition-colors
+                               disabled:opacity-40 disabled:cursor-default"
+                  >
+                    {vbgRunning ? (
+                      <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Converting...</>
+                    ) : (
+                      <><Film className="w-3.5 h-3.5" /> Remove Background</>
+                    )}
+                  </button>
+
+                  {vbgError && (
+                    <div className="text-xs text-red-400/70 bg-red-500/10 border border-red-400/20 rounded-md p-2">
+                      {vbgError}
+                    </div>
+                  )}
+
+                  {/* Result preview */}
+                  {vbgResult && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] uppercase tracking-wider text-white/45 font-semibold">Result</div>
+                      <div className="rounded-lg border border-emerald-400/20 overflow-hidden bg-neutral-900 relative">
+                        <div
+                          className="absolute inset-0 opacity-[0.06]"
+                          style={{
+                            backgroundImage: 'repeating-conic-gradient(#fff 0% 25%, transparent 0% 50%)',
+                            backgroundSize: '10px 10px',
+                          }}
+                        />
+                        <video
+                          src={`data:video/webm;base64,${vbgResult}`}
+                          autoPlay
+                          loop
+                          muted
+                          playsInline
+                          className="relative w-full object-contain"
+                          style={{ maxHeight: 200 }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Save buttons */}
+                {vbgResult && (
+                  <div className="border-t border-white/[0.10] p-3 space-y-2 shrink-0">
+                    <button
+                      onClick={() => saveVideoBgResult(false)}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                 bg-emerald-500/20 text-emerald-300 border border-emerald-400/20
+                                 hover:bg-emerald-500/30 transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" /> Save as WebM
+                    </button>
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => saveVideoBgResult(true)}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium
+                                   bg-green-500/20 text-green-300 border border-green-400/20
+                                   hover:bg-green-500/30 transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Save as New
+                      </button>
+                      <button
+                        onClick={() => { setVbgResult(null); setVbgError(null) }}
+                        className="flex items-center justify-center px-3 py-2 rounded-md text-xs font-medium
+                                   bg-white/[0.04] text-white/60 border border-white/[0.08]
+                                   hover:bg-white/[0.08] transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+                </div>
+              )}
+
+              {/* Empty state when nothing is selected */}
+              {!showToolsPanel && !(mode === 'compose' && selectedPath && getStatesForPath(config.nodes, selectedPath).length > 0) && (
+                <div className="flex-1 flex items-center justify-center p-4">
+                  <p className="text-[11px] text-white/30 text-center">
+                    {mode === 'compose'
+                      ? 'Select an actor or part to inspect its states'
+                      : 'Select an asset to view tools'}
+                  </p>
+                </div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* ── Asset dialogs (rename / duplicate / delete) ── */}
@@ -2610,6 +3060,164 @@ function PropInput({ label, value, onChange }: { label: string; value: number; o
         className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded px-2 py-1 text-xs text-white/60
                    outline-none focus:border-white/20 w-full"
       />
+    </div>
+  )
+}
+
+// ─── Script Viewer ───────────────────────────────────────────────────────────
+
+const ACTION_STYLES: Record<string, { icon: typeof Play; color: string; bg: string }> = {
+  say:          { icon: MessageSquare, color: 'text-blue-300',   bg: 'bg-blue-500/10 border-blue-500/20' },
+  moveTo:       { icon: ArrowRight,    color: 'text-green-300',  bg: 'bg-green-500/10 border-green-500/20' },
+  wait:         { icon: Clock,         color: 'text-white/40',   bg: 'bg-white/[0.03] border-white/[0.06]' },
+  setState:     { icon: Palette,       color: 'text-amber-300',  bg: 'bg-amber-500/10 border-amber-500/20' },
+  camera:       { icon: Camera,        color: 'text-purple-300', bg: 'bg-purple-500/10 border-purple-500/20' },
+  playSequence: { icon: Play,          color: 'text-cyan-300',   bg: 'bg-cyan-500/10 border-cyan-500/20' },
+  bgMusic:      { icon: Music,         color: 'text-pink-300',   bg: 'bg-pink-500/10 border-pink-500/20' },
+  stopMusic:    { icon: VolumeX,       color: 'text-pink-300/60',bg: 'bg-pink-500/5 border-pink-500/10' },
+}
+
+function getActionLabel(action: SceneAction): string {
+  switch (action.type) {
+    case 'say':
+      return action.text.length > 50 ? action.text.slice(0, 50) + '...' : action.text
+    case 'moveTo':
+      return `${action.target ? action.target + ' ' : ''}x:${action.x} ${action.ms}ms`
+    case 'wait':
+      return `${action.ms}ms`
+    case 'setState':
+      return `${action.target} ${action.group}=${action.value}`
+    case 'camera':
+      if (action.mode === 'fullFrame') return 'Full frame'
+      return `${action.target} ${typeof action.zoom === 'string' ? action.zoom : ''} ${action.follow ? '+follow' : ''}`.trim()
+    case 'playSequence':
+      return `${action.target} ${action.value} ${action.ms}ms`
+    case 'bgMusic':
+      return action.src.split('/').pop() || action.src
+    case 'stopMusic':
+      return action.fadeMs ? `fade ${action.fadeMs}ms` : 'stop'
+    default:
+      return JSON.stringify(action).slice(0, 40)
+  }
+}
+
+const EXECUTABLE_TYPES = new Set(['setState', 'camera'])
+
+function ScriptViewer({ script, onExecute }: { script: SceneAction[]; onExecute?: (action: SceneAction) => void }) {
+  // Group consecutive setState actions for compact display
+  const groups: { actions: SceneAction[]; startIdx: number }[] = []
+  let i = 0
+  while (i < script.length) {
+    if (script[i].type === 'setState') {
+      const start = i
+      const batch: SceneAction[] = []
+      while (i < script.length && script[i].type === 'setState') {
+        batch.push(script[i])
+        i++
+      }
+      groups.push({ actions: batch, startIdx: start })
+    } else {
+      groups.push({ actions: [script[i]], startIdx: i })
+      i++
+    }
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto">
+      <div className="p-2 space-y-0.5">
+        {groups.map(({ actions, startIdx }) => {
+          if (actions.length > 1 && actions[0].type === 'setState') {
+            // Grouped setState batch
+            const canExec = !!onExecute
+            return (
+              <div key={startIdx} className="rounded-md border bg-amber-500/10 border-amber-500/20 px-2 py-1.5">
+                <div className="flex items-center gap-1.5 mb-1">
+                  <Palette className="w-3 h-3 text-amber-300 shrink-0" />
+                  <span className="text-[10px] text-amber-300/70 font-medium">{actions.length} state changes</span>
+                  {canExec && (
+                    <button
+                      onClick={() => actions.forEach(a => onExecute(a))}
+                      className="ml-auto flex items-center gap-0.5 text-[9px] text-amber-300/50 hover:text-amber-300 transition-colors"
+                      title="Apply all state changes"
+                    >
+                      <Play className="w-2.5 h-2.5" />
+                      all
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {actions.map((a, j) => {
+                    const sa = a as SceneAction & { type: 'setState' }
+                    return (
+                      <button
+                        key={j}
+                        onClick={() => onExecute?.(a)}
+                        className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-200/70 font-mono
+                                   hover:bg-amber-500/25 hover:text-amber-200 transition-colors cursor-pointer"
+                        title={`Apply: ${sa.target} ${sa.group}=${sa.value}`}
+                      >
+                        {sa.target.split('.').pop()}.{sa.group}={sa.value}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          }
+
+          const action = actions[0]
+          const style = ACTION_STYLES[action.type]
+          const IconComponent = style?.icon || Play
+          const colorClass = style?.color || 'text-white/50'
+          const bgClass = style?.bg || 'bg-white/[0.03] border-white/[0.06]'
+          const canExec = EXECUTABLE_TYPES.has(action.type) && !!onExecute
+
+          // Compact wait display
+          if (action.type === 'wait') {
+            return (
+              <div key={startIdx} className="flex items-center gap-1.5 px-2 py-0.5 opacity-50">
+                <div className="flex-1 border-t border-dashed border-white/10" />
+                <span className="text-[9px] text-white/35 font-mono">{(action as { ms: number }).ms}ms</span>
+                <div className="flex-1 border-t border-dashed border-white/10" />
+              </div>
+            )
+          }
+
+          return (
+            <div key={startIdx} className={`rounded-md border px-2 py-1.5 flex items-start gap-1.5 group/action ${bgClass}`}>
+              <IconComponent className={`w-3 h-3 mt-0.5 shrink-0 ${colorClass}`} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className={`text-[10px] font-semibold ${colorClass}`}>
+                    {action.type}
+                  </span>
+                  {action.type === 'camera' && (
+                    <span className="text-[9px] text-purple-300/50 font-mono">
+                      {(action as { mode: string }).mode}
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-white/50 truncate font-mono mt-0.5">
+                  {getActionLabel(action)}
+                </div>
+              </div>
+              {canExec ? (
+                <button
+                  onClick={() => onExecute(action)}
+                  className={`shrink-0 mt-0.5 p-0.5 rounded transition-colors opacity-40 hover:opacity-100 group-hover/action:opacity-70 ${colorClass}`}
+                  title={`Execute ${action.type}`}
+                >
+                  <Play className="w-3 h-3" />
+                </button>
+              ) : 'ms' in action ? (
+                <span className="text-[9px] text-white/25 font-mono shrink-0 mt-0.5">
+                  {(action as { ms: number }).ms}ms
+                </span>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }

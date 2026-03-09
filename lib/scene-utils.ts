@@ -63,19 +63,39 @@ export function flattenTree(
 
       if (node.type === 'part') {
         const overrides = collectOverrides(node.id, path, config.nodes, activeStates, hoverState)
+
+        const resolvedW = overrides.width ?? node.width
+        const resolvedH = overrides.height ?? node.height
+        const resolvedPivot = overrides.pivot ?? node.pivot
+
+        // Auto-align by pivot when dimensions change but x/y aren't explicitly overridden.
+        // Keeps the pivot point at the same canvas position across state variants.
+        let resolvedX = overrides.x ?? node.x
+        let resolvedY = overrides.y ?? node.y
+        const dimsChanged = overrides.width !== undefined || overrides.height !== undefined
+        if (dimsChanged && overrides.x === undefined && overrides.y === undefined) {
+          const basePivot = node.pivot ?? [0.5, 0.5]
+          const newPivot = resolvedPivot ?? [0.5, 0.5]
+          const basePivotX = node.x + node.width * basePivot[0]
+          const basePivotY = node.y + node.height * basePivot[1]
+          resolvedX = Math.round(basePivotX - resolvedW * newPivot[0])
+          resolvedY = Math.round(basePivotY - resolvedH * newPivot[1])
+        }
+
         parts.push({
           id: node.id,
           path,
           parentPath,
           asset: overrides.asset ?? node.asset,
-          x: overrides.x ?? node.x,
-          y: overrides.y ?? node.y,
-          width: overrides.width ?? node.width,
-          height: overrides.height ?? node.height,
+          x: resolvedX,
+          y: resolvedY,
+          width: resolvedW,
+          height: resolvedH,
           z: node.z,
           visible: (overrides.visible ?? node.visible) && ancestorVisible,
           locked: node.locked || ancestorLocked,
-          pivot: overrides.pivot ?? node.pivot,
+          pivot: resolvedPivot,
+          loop: overrides.loop,
         })
       } else if (node.type === 'group') {
         walk(

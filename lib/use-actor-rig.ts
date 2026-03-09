@@ -10,10 +10,12 @@ import type { ActorBehavior, ActorContext, RigOutput } from './actor-types'
 
 import { createCatBehavior } from '@/scenes/cat-stage/actors/cat/cat'
 import { createHeadBehavior } from '@/scenes/cat-stage/actors/cat/head/head'
+import { createMouseBehavior } from '@/scenes/cat-stage/actors/mouse/mouse'
 
 const BEHAVIOR_FACTORIES: Record<string, () => ActorBehavior> = {
   'cat': createCatBehavior,
   'cat.head': createHeadBehavior,
+  'mouse': createMouseBehavior,
 }
 
 // ─── Actor Rig Output ────────────────────────────────────────────────────────
