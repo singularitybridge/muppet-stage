@@ -1,5 +1,6 @@
 'use client'
 
+import { useRef, useEffect } from 'react'
 import type { SceneConfig, ScenePuppetState, ResolvedPart, CameraState } from '@/lib/scene-types'
 import { flattenTree } from '@/lib/scene-utils'
 import { useActorRig, type ActorRigResult } from '@/lib/use-actor-rig'
@@ -19,17 +20,50 @@ function isVideoAsset(asset: string): boolean {
   return /\.(mp4|webm|mov)$/i.test(asset)
 }
 
-function AssetElement({ src, alt, loop, style }: { src: string; alt: string; loop?: boolean; style: React.CSSProperties }) {
+/**
+ * Video element that syncs playback with actor movement.
+ * - loop videos: play while actor is moving, pause when stopped
+ * - non-loop videos: play once on mount (standard behavior)
+ */
+function VideoElement({ src, loop, playing, style }: {
+  src: string; loop: boolean; playing: boolean; style: React.CSSProperties
+}) {
+  const ref = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !loop) return
+    if (playing) {
+      el.play().catch(() => {})
+    } else {
+      el.pause()
+    }
+  }, [playing, loop])
+
+  return (
+    <video
+      ref={ref}
+      key={src}
+      src={src}
+      autoPlay={!loop}
+      loop={loop}
+      muted
+      playsInline
+      draggable={false}
+      style={style}
+    />
+  )
+}
+
+function AssetElement({ src, alt, loop, playing, style }: {
+  src: string; alt: string; loop?: boolean; playing?: boolean; style: React.CSSProperties
+}) {
   if (isVideoAsset(src)) {
     return (
-      <video
-        key={src}
+      <VideoElement
         src={src}
-        autoPlay
         loop={loop ?? false}
-        muted
-        playsInline
-        draggable={false}
+        playing={playing ?? true}
         style={style}
       />
     )
@@ -75,14 +109,20 @@ function getCameraTransform(
     }
   }
 
-  // Compute center of target parts (with offset)
+  // Prefer head parts for camera centering (focus on face, not body center)
+  const headParts = targetParts.filter(p =>
+    p.path.startsWith(camera.target + '.head.') || p.parentPath === camera.target + '.head'
+  )
+  const centerParts = headParts.length > 0 ? headParts : targetParts
+
+  // Compute center of selected parts (with offset)
   let sumX = 0, sumY = 0
-  for (const p of targetParts) {
+  for (const p of centerParts) {
     sumX += p.x + p.width / 2 + offsetX
     sumY += p.y + p.height / 2 + offsetY
   }
-  const cx = sumX / targetParts.length
-  const cy = sumY / targetParts.length
+  const cx = sumX / centerParts.length
+  const cy = sumY / centerParts.length
 
   // Camera transform: scale then translate so target is centered in viewport
   // With transform: scale(z) translate(tx, ty):
@@ -101,9 +141,17 @@ function getCameraTransform(
 
 // ─── Main Renderer ───────────────────────────────────────────────────────────
 
+/** Check if a part's video should be playing based on its actor's movement state */
+function isPartPlaying(part: ResolvedPart, movingActors: Record<string, boolean>): boolean {
+  if (!part.loop) return true  // non-loop videos always play once
+  const actor = part.path.split('.')[0]
+  return !!movingActors[actor]
+}
+
 export default function SceneRenderer({ config, state, assetBase }: SceneRendererProps) {
   const actorRig = useActorRig(state)
   const parts = flattenTree(config, actorRig.activeStates)
+  const { movingActors } = state
 
   const camera = getCameraTransform(
     state.camera,
@@ -117,7 +165,7 @@ export default function SceneRenderer({ config, state, assetBase }: SceneRendere
     return (
       <div className="relative overflow-hidden" style={{ width: config.canvas.width, height: config.canvas.height }}>
         <div style={{ transformOrigin: '0 0', transform: camera.transform, transition: camera.transition }}>
-          <FlatRender parts={parts} actorRig={actorRig} assetBase={assetBase} canvasW={config.canvas.width} canvasH={config.canvas.height} />
+          <FlatRender parts={parts} actorRig={actorRig} movingActors={movingActors} assetBase={assetBase} canvasW={config.canvas.width} canvasH={config.canvas.height} />
         </div>
       </div>
     )
@@ -144,6 +192,7 @@ export default function SceneRenderer({ config, state, assetBase }: SceneRendere
             src={`${assetBase}/${part.asset}`}
             alt={part.id}
             loop={part.loop}
+            playing={isPartPlaying(part, movingActors)}
             style={{
               position: 'absolute',
               left: part.x, top: part.y,
@@ -166,6 +215,7 @@ export default function SceneRenderer({ config, state, assetBase }: SceneRendere
                 src={`${assetBase}/${part.asset}`}
                 alt={part.id}
                 loop={part.loop}
+                playing={isPartPlaying(part, movingActors)}
                 style={{
                   position: 'absolute',
                   left: part.x + offset.x,
@@ -224,6 +274,7 @@ export default function SceneRenderer({ config, state, assetBase }: SceneRendere
                   src={`${assetBase}/${part.asset}`}
                   alt={part.id}
                   loop={part.loop}
+                  playing={isPartPlaying(part, movingActors)}
                   style={{
                     position: 'absolute',
                     left: part.x - minX,
@@ -247,9 +298,10 @@ export default function SceneRenderer({ config, state, assetBase }: SceneRendere
 }
 
 // Flat fallback — fully generic, no actor-specific references
-function FlatRender({ parts, actorRig, assetBase, canvasW, canvasH }: {
+function FlatRender({ parts, actorRig, movingActors, assetBase, canvasW, canvasH }: {
   parts: ResolvedPart[]
   actorRig: ReturnType<typeof useActorRig>
+  movingActors: Record<string, boolean>
   assetBase: string
   canvasW: number
   canvasH: number
@@ -264,6 +316,7 @@ function FlatRender({ parts, actorRig, assetBase, canvasW, canvasH }: {
             src={`${assetBase}/${part.asset}`}
             alt={part.id}
             loop={part.loop}
+            playing={isPartPlaying(part, movingActors)}
             style={{
               position: 'absolute',
               left: part.x,

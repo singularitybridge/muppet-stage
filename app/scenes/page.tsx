@@ -1945,15 +1945,21 @@ export default function ScenesPage() {
 
               {/* Camera viewport overlay */}
               {editorCamera.mode === 'lookAt' && editorCamera.target && (() => {
-                // Find the target part to get its center
-                const targetPart = resolvedParts.find(p =>
-                  p.id === editorCamera.target || p.path.startsWith(editorCamera.target!)
+                // Find the target — prefer head parts for centering (face > body)
+                const headParts = resolvedParts.filter(p =>
+                  p.path.startsWith(editorCamera.target! + '.head.') || p.parentPath === editorCamera.target! + '.head'
                 )
-                if (!targetPart) return null
+                const allTargetParts = resolvedParts.filter(p =>
+                  p.id === editorCamera.target || p.path.startsWith(editorCamera.target! + '.')
+                )
+                const centerParts = headParts.length > 0 ? headParts : allTargetParts
+                if (centerParts.length === 0) return null
                 const canvasW = config.canvas.width
                 const canvasH = config.canvas.height
-                const cx = targetPart.x + targetPart.width / 2
-                const cy = targetPart.y + targetPart.height / 2
+                let sumX = 0, sumY = 0
+                for (const p of centerParts) { sumX += p.x + p.width / 2; sumY += p.y + p.height / 2 }
+                const cx = sumX / centerParts.length
+                const cy = sumY / centerParts.length
                 const z = editorCamera.zoom
                 const viewW = canvasW / z
                 const viewH = canvasH / z

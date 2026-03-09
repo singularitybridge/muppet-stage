@@ -42,6 +42,7 @@ const INITIAL: ScenePuppetState = {
   spokenText: '',
   states: {},
   positions: {},
+  movingActors: {},
   camera: DEFAULT_CAMERA,
 }
 
@@ -86,6 +87,7 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
             // Targeted moveTo — moves a specific actor via positions store
             const pos0 = ref.current.positions[action.target] || { x: 0, y: 0 }
             const targetY = action.y ?? pos0.y
+            set(p => ({ ...p, movingActors: { ...p.movingActors, [action.target!]: true } }))
             await tween(action.ms, t => {
               set(p => ({
                 ...p,
@@ -98,14 +100,15 @@ export function useSceneDirector(script: SceneAction[], enabled = true) {
                 },
               }))
             })
+            set(p => ({ ...p, movingActors: { ...p.movingActors, [action.target!]: false } }))
           } else {
             // Legacy moveTo — moves the main character via puppetState.x
             const x0 = ref.current.x
-            set(p => ({ ...p, isWalking: true }))
+            set(p => ({ ...p, isWalking: true, movingActors: { ...p.movingActors, _main: true } }))
             await tween(action.ms, t => {
               set(p => ({ ...p, x: lerp(x0, action.x, t) }))
             })
-            set(p => ({ ...p, isWalking: false }))
+            set(p => ({ ...p, isWalking: false, movingActors: { ...p.movingActors, _main: false } }))
           }
           break
         }

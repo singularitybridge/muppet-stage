@@ -65,17 +65,23 @@
       "up": {
         "face": {
           "asset": "head-look-up.png"
-        }
+        },
+        "brow-left": { "visible": false },
+        "brow-right": { "visible": false }
       },
       "down": {
         "face": {
           "asset": "head-look-down.png"
-        }
+        },
+        "brow-left": { "visible": false },
+        "brow-right": { "visible": false }
       },
       "right": {
         "face": {
           "asset": "head-right.png"
-        }
+        },
+        "brow-left": { "visible": false },
+        "brow-right": { "visible": false }
       }
     },
     "mouth": {

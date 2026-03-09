@@ -10,9 +10,9 @@ import { ArrowLeft, Clapperboard, Loader2, Play, RotateCcw, Sparkles, Layers } f
 const SCENE_SLUG = 'cat-stage'
 
 const EXAMPLES = [
-  'The cat notices something weird outside the window and investigates',
-  'The cat is bored out of its mind and starts complaining about everything',
-  'The cat tells a dramatic story about catching a mouse last night',
+  'The cat tries to impress the mouse but keeps failing',
+  'The cat reviews the apartment like a food critic',
+  'The mouse steals something and the cat pretends not to care',
   'The cat discovers the lamp can turn off and freaks out in the dark',
 ]
 

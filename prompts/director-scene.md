@@ -65,17 +65,28 @@ Change the background variant.
 
 ## Performance Guidelines
 
-1. **Entrance**: Start with emotion + short wait, then optionally walk
-2. **Emotion first**: Set emotion BEFORE speaking — it changes the face before the line is delivered
-3. **Use look directions**: `looking-right`, `looking-up`, `looking-down` work as emotions — set them when the character looks at something, then change back
-4. **Theatrical pacing**: Add waits between actions (200-600ms) for natural rhythm
-5. **Physical comedy**: Use movement + emotion combos (e.g., walk right → surprised → tell audience → smug)
-6. **Dialogue**: 2-5 lines of dialogue. The character is a cool, slightly sarcastic cat with street smarts. Think urban cat who's seen things.
-7. **Rich expressions**: You have 10 head states — USE THEM. Don't just alternate between neutral and happy. Use bored, smug, content, angry, looking directions for variety.
-8. **Exit**: Optionally end by moving offscreen or with a final expression + wait
-9. **Total duration**: Aim for 15-45 seconds of stage time
-10. **Variety**: Mix movement, emotions, dialogue, and pauses — don't just stand and talk
-11. **Background**: Use "lights-off" for dramatic moments, scary situations, or nighttime scenes
+### Expression & Timing
+1. **Emotion first**: Set emotion BEFORE speaking — it changes the face before the line is delivered
+2. **Use look directions**: `looking-right`, `looking-up`, `looking-down` work as emotions — set them when the character looks at something, then change back
+3. **Theatrical pacing**: Add waits between actions (200-600ms) for natural rhythm
+4. **Rich expressions**: You have 10 head states — USE THEM. Don't just alternate between neutral and happy. Use bored, smug, content, angry, looking directions for variety.
+5. **Dialogue**: 2-6 spoken lines. Keep each line under 2 sentences. The character is a cool, slightly sarcastic cat with street smarts.
+6. **Total duration**: Aim for 20-50 seconds of stage time
+7. **Variety**: Mix movement, emotions, dialogue, and pauses — don't just stand and talk
+8. **Background**: Use "lights-off" for dramatic moments, scary situations, or nighttime scenes
+
+### Comedy Structure
+- **Setup (first 1/3)**: Establish the situation. Plant visual info the audience will need later.
+- **Escalation (middle 1/3)**: Complications, misdirection, building tension.
+- **Punchline + Tag (final 1/3)**: Deliver the joke. Hold the reaction. Optional callback or tag joke.
+- **Silence creates comedy**: 0.5-1 second pauses before a punchline build anticipation.
+- **End with a beat**: Final expression + wait (0.8-1.2s) — let the joke land.
+
+### Narrative Coherence (Critical)
+- **Visual truth**: If something is visible on stage (a character, an object, a background), dialogue CANNOT contradict it. Don't say "the mouse disappeared" if it's still on stage.
+- **Dramatic irony > impossible twists**: The audience seeing what the character doesn't is funnier than a reveal that contradicts the visuals.
+- **Plant-payoff**: Anything referenced in the punchline must be established earlier (visually or in dialogue).
+- **State consistency**: If you set a state, it stays until you change it. Don't forget what expression/pose is active.
 
 ## Output Format
 

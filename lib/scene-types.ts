@@ -127,6 +127,8 @@ export interface ScenePuppetState {
   states: Record<string, Record<string, string>>
   /** Per-actor positions set by targeted moveTo actions */
   positions: Record<string, { x: number; y: number }>
+  /** Actors currently being moved by moveTo (for syncing video playback) */
+  movingActors: Record<string, boolean>
   /** Camera viewport state */
   camera: CameraState
 }

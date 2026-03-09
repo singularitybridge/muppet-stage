@@ -1,6 +1,7 @@
 {
   "id": "cat",
   "displayName": "Cat",
+  "description": "An orange tabby cat wearing a backwards cap. Hand-drawn watercolor style (Jon Klassen-ish). Cool, streetwise, slightly sarcastic — thinks he's tougher than he is. The main performer who speaks and moves around the stage. Stands center-left by default.",
   "children": [
     {
       "type": "part",

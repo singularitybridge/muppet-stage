@@ -27,6 +27,12 @@ Create a single self-contained HTML page — no external dependencies, no build 
 - Subtle idle animation when standing (gentle bob), bouncier movement when walking
 - Write the dialogue yourself — make it theatrical, funny, and in character
 
+**Comedy structure:**
+- Setup → Escalation → Punchline + Tag. Plant a detail early, pay it off in the joke.
+- Use silence (0.5-1s pauses) before punchlines to build anticipation
+- Don't contradict what's visible on stage — if the audience can see something, the character's dialogue should be consistent with it
+- Dramatic irony (audience knows what character doesn't) is funnier than impossible twists
+
 **The vibe:**
 - South Park / Muppet Show / puppet theater energy
 - Dark page background, stage centered with dramatic shadow

@@ -1,5 +1,6 @@
 {
   "name": "Cat Stage",
+  "description": "A warm, cozy room with large windows showing a city skyline. A side table with a lamp on the right. The lamp can be turned off for dramatic/dark moments (lights-off state). Feels like a late-night talk show set.",
   "canvas": {
     "width": 960,
     "height": 540

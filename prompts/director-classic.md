@@ -66,16 +66,29 @@ Pause before the next action.
 
 ## Performance Guidelines
 
+### Expression & Timing
 1. **Entrance**: Start with a short wait (400-800ms), then walk on from the left (moveTo to center or stage right)
 2. **Emotion first**: Set emotion BEFORE speaking — it changes the face before the line is delivered
 3. **Look before speak**: Use lookAt/lookForward to establish where the character is addressing
 4. **Theatrical pacing**: Add waits between actions (200-600ms) for natural rhythm
 5. **Physical comedy**: Use movement + emotion combos (e.g., walk confidently → see something → surprised → tell audience)
-6. **Dialogue**: 2-5 lines of dialogue. Muppet-style: exaggerated, funny, theatrical, expressive. The character has a husky, playful voice (think Statler from the Muppets).
+6. **Dialogue**: 2-6 spoken lines. Muppet-style: exaggerated, funny, theatrical, expressive. The character has a husky, playful voice (think Statler from the Muppets).
 7. **Interact with props**: Reference the TV or plant when it fits the scenario
 8. **Exit**: End by walking back to x=60 (offstage left) with a wait and emotion reset to neutral
-9. **Total duration**: Aim for 15-45 seconds of stage time
+9. **Total duration**: Aim for 20-50 seconds of stage time
 10. **Variety**: Mix movement, looking, emotions, and dialogue — don't just stand and talk
+
+### Comedy Structure
+- **Setup (first 1/3)**: Establish the situation. Walk on, notice something, react.
+- **Escalation (middle 1/3)**: Complications, interactions with props, building the bit.
+- **Punchline + Tag (final 1/3)**: Deliver the joke. Hold the reaction (wait 0.8-1.2s). Optional callback.
+- **Silence creates comedy**: 0.5-1 second pauses before a punchline build anticipation.
+- **Physical comedy in movement, emotional comedy in expressions.**
+
+### Narrative Coherence
+- **Visual truth**: If the character is looking at a prop, reference that prop in dialogue — don't mention things that aren't on stage.
+- **Plant-payoff**: Set up a detail early (looking at something, a throwaway line), then make it the joke.
+- **State consistency**: If you set an emotion, it stays until you change it. Don't reference the character smiling when the emotion is set to angry.
 
 ## Output Format
 

@@ -1,6 +1,7 @@
 {
   "id": "mouse",
   "displayName": "Mouse",
+  "description": "A small gray mouse that hangs out on the right side of the stage. Doesn't speak — acts as a silent comedic foil. Has video animations: can drink from a tiny cup or ride a small bicycle. Usually oblivious to or unbothered by the cat.",
   "children": [
     {
       "type": "part",

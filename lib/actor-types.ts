@@ -23,6 +23,7 @@ import type { StateMap, ScenePuppetState } from './scene-types'
 /** Root manifest for a scene (scene.json) */
 export interface SceneManifest {
   name: string
+  description?: string
   canvas: { width: number; height: number }
   assembly: AssemblyEntry[]
 }
@@ -38,6 +39,8 @@ export type AssemblyEntry =
 export interface ActorManifest {
   id: string
   displayName?: string
+  /** Visual description + personality for the AI director */
+  description?: string
   children: ActorChildRef[]
   rig?: {
     module: string                    // relative path to .ts behavior file

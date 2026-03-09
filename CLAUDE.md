@@ -44,7 +44,8 @@ scenes/
     actors/cat/         # Cat actor (actor.json, head/body parts, behavior)
     actors/mouse/       # Mouse actor (actor.json, body part, video animations)
 prompts/
-  director.md           # System prompt for GPT-4.1 (editable)
+  director-scene.md     # Static fallback prompt for scene mode (GPT-4.1)
+  director-classic.md   # Static prompt for classic SVG puppet mode
   artifact-scene.md     # Self-contained prompt for Claude Artifacts / ChatGPT
 public/
   scenes/               # Scene asset directories
@@ -156,10 +157,43 @@ npm run dev    # http://localhost:3326
 
 PM2: `pm2 start "npm run dev" --name muppet-stage`
 
-## Editing Prompts
+## AI Director System
 
-The AI director prompt is in `prompts/director.md`. Edit it to change:
-- Stage layout / prop descriptions
-- Available emotions
-- Performance style and guidelines
-- Dialogue tone
+The director prompt is dynamically generated from scene manifests (`lib/prompt-generator.ts`).
+Static fallback prompts live in `prompts/director-scene.md` and `prompts/director-classic.md`.
+
+### How Prompts Are Selected (`api/direct/route.ts`)
+1. If the scene folder has actor manifests (`actor.json`) → auto-generates prompt via `prompt-generator.ts`
+2. Otherwise falls back to static `.md` file in `prompts/`
+
+### Directing Principles (encoded in prompts)
+
+**Camera work:**
+- **Hard cuts by default** (`ms: 0`) — snappy, punchy editing like real TV/film
+- **Smooth transitions only when motivated** (`ms: 500-800`) — pulling back from close-up to wide to reveal context (e.g., showing both characters after focusing on one)
+- Wide shots for physical comedy and movement, medium for dialogue, close-up for punchlines and reactions
+- Camera switches to target BEFORE `moveTo` — so the audience sees the motion
+- `follow: true` set BEFORE `moveTo` — so camera tracks during movement, not after
+
+**Storytelling structure (30-60s bits):**
+- Setup (first 1/3): establish situation in wide shot, plant visual info
+- Escalation (middle 1/3): complications, build tension, mix medium/close shots
+- Punchline + tag (final 1/3): close-up for punchline, hold reaction 1-1.5s, end with wide shot
+
+**Comedy timing:**
+- 0.5-1s silence before punchline builds anticipation
+- Reaction shots held 0.8-1.5s after a joke
+- No shot longer than 3s without dialogue, movement, or reaction
+
+**Narrative coherence (critical):**
+- If a character is visible on stage, dialogue CANNOT contradict it (e.g., don't say "the mouse disappeared" if it's still rendering)
+- Dramatic irony > impossible twists — audience seeing what the character doesn't is funnier than contradicting visuals
+- Plant-payoff: anything in the punchline must be established earlier
+- State consistency: track what states are active, don't reference things that conflict
+
+### Action Execution Model (`use-scene-director.ts`)
+- Actions run **sequentially** via `await run(action)` — no parallel actions
+- **Blocking**: `moveTo` (tween), `say` (audio playback), `wait` (sleep), `stopMusic` (fade), `playSequence` (set+wait+reset)
+- **Instant**: `setState`, `camera`, `bgMusic`, `emotion`, `background`
+- Camera actions set CSS transitions — the visual transition runs in parallel with the next action
+- Implication: `camera` then `moveTo` = camera transition and movement animate simultaneously

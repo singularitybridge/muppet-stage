@@ -46,7 +46,7 @@ body {
 
 .subtitle {
   @apply absolute bottom-5 left-1/2 -translate-x-1/2 bg-black/70 text-white text-lg font-medium
-         px-6 py-2 rounded-lg max-w-[85%] text-center pointer-events-none opacity-0 transition-opacity;
+         px-6 py-2 rounded-lg max-w-[85%] text-center pointer-events-none opacity-0 transition-opacity z-[9999];
 }
 
 .subtitle.visible {
